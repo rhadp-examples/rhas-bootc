@@ -6,7 +6,7 @@ ORG ?= rhadp-examples
 CONTAINER_TOOL ?= podman
 
 # Image name and tag
-QM_CONTAINER_IMAGE := ghcr.io/$(ORG)/rhas-bootc-qm
+QM_CONTAINER_IMAGE := $(REGISTRY)/$(ORG)/rhas-bootc-qm
 NUMBER_STATION_IMAGE := $(REGISTRY)/$(ORG)/number-station
 
 TAG ?= latest
