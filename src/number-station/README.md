@@ -37,11 +37,17 @@ the binary as `/usr/bin/number-station`, the sample config as
 podman build -t number-station -f Containerfile .
 ```
 
-Inside the image, run it with the config path:
+The container starts number-station through
+[`start.sh`](start.sh) (installed as `/usr/bin/start-number-station`), which
+reads the config from `NUMBER_STATION_CONFIG`, by default
+`/etc/number-station/number-station.toml`:
 
 ```sh
-number-station /etc/number-station/number-station.toml
+podman run --rm number-station
+podman run --rm -v ./my.toml:/my.toml:Z -e NUMBER_STATION_CONFIG=/my.toml number-station
 ```
+
+`podman stop` and Ctrl-C stop it at once: the script passes the signals on.
 
 ## Configuration
 
