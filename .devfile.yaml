@@ -6,8 +6,6 @@ metadata:
     - autosd
     - bootc
     - jumpstarter
-    - RHAS
-
 components:
   - name: runtime
     container:
