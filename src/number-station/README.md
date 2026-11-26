@@ -1,11 +1,14 @@
 # number-station
 
-A small demo app that prints a random number and a random code word to stdout,
-then waits a random number of seconds, forever (stop it with Ctrl-C):
+A small demo app that prints either a random number or a random code word to
+stdout (even odds), then waits a random number of seconds, forever (stop it
+with Ctrl-C):
 
 ```
-48213 DELTA
-907 ALPHA
+48213
+DELTA
+907
+ALPHA
 ```
 
 ## Build
