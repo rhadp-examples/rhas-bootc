@@ -4,8 +4,7 @@ metadata:
   name: pr-build-number-station
   annotations:
     # pipeline tasks
-    pipelinesascode.tekton.dev/task: "[git-clone]"
-    pipelinesascode.tekton.dev/task: "[buildah]"
+    pipelinesascode.tekton.dev/task: "[git-clone,buildah]"
     pipelinesascode.tekton.dev/task-1: ".tekton/tasks/bash.yaml"
 
     # pipeline events
@@ -95,8 +94,8 @@ spec:
         workspaces:
           - name: source
             workspace: shared-workspace
-          #- name: dockerconfig
-          #  workspace: docker-config
+          - name: dockerconfig
+            workspace: docker-config
 
     finally:
       - name: cleanup
@@ -121,6 +120,6 @@ spec:
     - name: github-auth
       secret:
         secretName: github-auth-config
-    #- name: docker-config
-    #  secret:
-    #    secretName: registry-auth-secret
+    - name: docker-config
+      secret:
+        secretName: ghcr-auth-secret
