@@ -20,7 +20,7 @@ GIT_REV := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 JUMPSTARTER_REPO ?= https://github.com/mickume/jumpstarter
 JUMPSTARTER_VERSION ?= develop
 
-.PHONY: clean local-venv build-local
+.PHONY: clean local-venv build-local number-station
 
 clean:
 	rm -f bin/*.rpm bin/*.tar.gz
@@ -34,3 +34,9 @@ local-venv:
 
 build-local: clean
 	mkdir -p bin
+
+# Build the number-station demo app into bin/
+number-station:
+	cargo build --release --manifest-path src/number-station/Cargo.toml
+	mkdir -p bin
+	cp src/number-station/target/release/number-station bin/

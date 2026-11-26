@@ -1,0 +1,11 @@
+[package]
+name = "number-station"
+version = "0.1.0"
+edition = "2021"
+description = "Demo app that prints random numbers and code words at random intervals"
+license = "MIT"
+
+[dependencies]
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
