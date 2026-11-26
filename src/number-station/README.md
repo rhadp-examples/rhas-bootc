@@ -26,6 +26,23 @@ bin/number-station                    # reads ./number-station.toml
 bin/number-station path/to/config.toml
 ```
 
+## Container image
+
+The [`Containerfile`](Containerfile) builds the app in
+`ghcr.io/rhadp/builder` and installs it on `ghcr.io/rhadp/autosd`:
+the binary as `/usr/bin/number-station`, the sample config as
+`/etc/number-station/number-station.toml`. Build it from this directory:
+
+```sh
+podman build -t number-station -f Containerfile .
+```
+
+Inside the image, run it with the config path:
+
+```sh
+number-station /etc/number-station/number-station.toml
+```
+
 ## Configuration
 
 See [`number-station.toml`](number-station.toml) for a sample. All ranges are

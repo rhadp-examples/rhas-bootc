@@ -17,4 +17,4 @@ max = 100
 # Seconds to wait between transmissions, chosen at random (inclusive).
 [interval]
 min_seconds = 1
-max_seconds = 4
+max_seconds = 3
