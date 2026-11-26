@@ -7,6 +7,7 @@ CONTAINER_TOOL ?= podman
 
 # Image name and tag
 QM_CONTAINER_IMAGE := ghcr.io/$(ORG)/rhas-bootc-qm
+NUMBER_STATION_IMAGE := $(REGISTRY)/$(ORG)/number-station
 
 TAG ?= latest
 
@@ -20,7 +21,7 @@ GIT_REV := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 JUMPSTARTER_REPO ?= https://github.com/mickume/jumpstarter
 JUMPSTARTER_VERSION ?= develop
 
-.PHONY: clean local-venv build-local number-station
+.PHONY: clean local-venv build-local number-station number-station-image
 
 clean:
 	rm -f bin/*.rpm bin/*.tar.gz
@@ -40,3 +41,9 @@ number-station:
 	cargo build --release --manifest-path src/number-station/Cargo.toml
 	mkdir -p bin
 	cp src/number-station/target/release/number-station bin/
+
+# Build the number-station container image
+number-station-image:
+	$(CONTAINER_TOOL) build $(BUILD_ARGS) \
+		-t $(NUMBER_STATION_IMAGE):$(TAG) \
+		-f src/number-station/Containerfile src/number-station

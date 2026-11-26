@@ -31,10 +31,11 @@ bin/number-station path/to/config.toml
 The [`Containerfile`](Containerfile) builds the app in
 `ghcr.io/rhadp/builder` and installs it on `ghcr.io/rhadp/autosd`:
 the binary as `/usr/bin/number-station`, the sample config as
-`/etc/number-station/number-station.toml`. Build it from this directory:
+`/etc/number-station/number-station.toml`. Build it from the repository root:
 
 ```sh
-podman build -t number-station -f Containerfile .
+make number-station-image   # tags ghcr.io/rhadp-examples/number-station:latest
+make number-station-image TAG=0.1 ORG=my-org CONTAINER_TOOL=docker
 ```
 
 The container starts number-station through
