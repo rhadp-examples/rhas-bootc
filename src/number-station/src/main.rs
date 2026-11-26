@@ -51,9 +51,13 @@ fn main() {
 
     let mut rng = rand::thread_rng();
     loop {
-        let number = rng.gen_range(config.numbers.min..=config.numbers.max);
-        let word = config.code_words.choose(&mut rng).expect("code_words is not empty");
-        println!("{number} {word}");
+        // Each line is either a number or a code word, with even odds.
+        if rng.gen_bool(0.5) {
+            println!("{}", rng.gen_range(config.numbers.min..=config.numbers.max));
+        } else {
+            let word = config.code_words.choose(&mut rng).expect("code_words is not empty");
+            println!("{word}");
+        }
 
         let secs = rng.gen_range(config.interval.min_seconds..=config.interval.max_seconds);
         thread::sleep(Duration::from_secs(secs));

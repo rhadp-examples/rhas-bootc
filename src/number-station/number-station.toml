@@ -1,12 +1,12 @@
-# Words picked at random, one per transmission.
+# Words picked at random; each transmission is a word or a number.
 code_words = ["ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOXTROT", "GOLF", "HOTEL"]
 
-# Range of the random number printed with each word (inclusive).
+# Range of the random numbers (inclusive).
 [numbers]
 min = 0
-max = 99999
+max = 100
 
 # Seconds to wait between transmissions, chosen at random (inclusive).
 [interval]
-min_seconds = 1
-max_seconds = 5
+min_seconds = 2
+max_seconds = 10
