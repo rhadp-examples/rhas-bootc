@@ -1,0 +1,28 @@
+schemaVersion: 2.3.0
+metadata:
+  name: rhas-bootc
+  tags:
+    - rhivos
+    - autosd
+    - bootc
+    - jumpstarter
+    - RHAS
+
+components:
+  - name: runtime
+    container:
+      image: ghcr.io/rhadp/codespaces:latest
+      memoryLimit: "4Gi"
+      memoryRequest: "2Gi"
+      cpuLimit: "4"
+      cpuRequest: "1"
+      mountSources: true
+commands:
+  - id: init-workspace
+    exec:
+      component: runtime
+      commandLine: |
+        /usr/local/bin/init-workspace
+events:
+  postStart:
+    - init-workspace
