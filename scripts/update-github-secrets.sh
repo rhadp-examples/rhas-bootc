@@ -77,9 +77,7 @@ stringData:
       {
         "auths": {
           "ghcr.io": {
-            "auth": "${GIT_USERNAME}:${GIT_PAT}"
+            "auth": "$(echo -n "${GIT_USERNAME}:${GIT_PAT}" | base64)"
           }
         }
       }
-
-# "$(echo -n "${GIT_USERNAME}:${GIT_PAT}" | base64)"
