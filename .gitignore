@@ -26,3 +26,6 @@ hack.*
 **hack**.yml
 cheatsheet.md
 .DS_Store
+
+# Rust build output
+target/
