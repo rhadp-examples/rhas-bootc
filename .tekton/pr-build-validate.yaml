@@ -93,6 +93,8 @@ spec:
           - name: revision
             value: "$(params.revision)"
         workspaces:
+          - name: basic-auth
+            workspace: github-auth
           - name: output
             workspace: shared-workspace
 
@@ -154,3 +156,6 @@ spec:
           resources:
             requests:
               storage: 4Gi
+    - name: github-auth
+      secret:
+        secretName: github-auth-config
