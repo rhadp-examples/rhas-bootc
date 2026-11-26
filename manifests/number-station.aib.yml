@@ -6,9 +6,9 @@ content:
   rpms: []
 
   container_images:
-    - source: ghcr.io/rhadp-examples/number-station
+    - source: ghcr.io/rhadp-examples/number-station-app
       tag: latest
-      name: localhost/number-station
+      name: localhost/number-station-app
   
   add_files:
     - path: /etc/containers/systemd/number-station.container

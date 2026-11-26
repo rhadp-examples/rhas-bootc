@@ -2,7 +2,7 @@
 Description=number-station service container
 
 [Container]
-Image=localhost/number-station
+Image=localhost/number-station-app
 Exec=/usr/bin/start-number-station
 
 [Service]

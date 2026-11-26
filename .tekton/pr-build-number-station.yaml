@@ -39,24 +39,13 @@ spec:
       - name: repo_url
       - name: revision
       - name: sender
-
-      # jumpstarter client config
-      - name: namespace
-        default: auto-jumpstarter
-      - name: name
-        default: rhas-bootc
       
-      - name: manifest
-        default: "manifests/minimal.aib.yml"
-      - name: exporter-labels
-        type: array
-        default:
-          - "type=virtual"
-          - "device=qemu"
-      - name: lease-timeout
-        default: "600"
-      - name: lease-duration
-        default: "00:30:00"
+      - name: container-image
+        default: ghcr.io/rhadp-examples/number-station-app:latest
+      - name: container-context
+        default: ./src/number-station
+      - name: container-dockerfile
+        default: ./src/number-station/Containerfile
 
     workspaces:
       - name: shared-workspace
@@ -79,11 +68,11 @@ spec:
       - name: build-container
         params:
           - name: IMAGE
-            value: ghcr.io/rhadp-examples/number-station:latest
+            value: "$(params.container-image)"
           - name: CONTEXT
-            value: ./src/number-station
+            value: "$(params.container-context)"
           - name: DOCKERFILE
-            value: ./src/number-station/Containerfile
+            value: "$(params.container-dockerfile)"
           - name: BUILD_EXTRA_ARGS
             value: "--platform=linux/arm64"
         runAfter:
