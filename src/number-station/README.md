@@ -1,8 +1,8 @@
 # number-station
 
 A small demo app that prints either a random number or a random code word to
-stdout (even odds), then waits a random number of seconds, forever (stop it
-with Ctrl-C):
+stdout (in a configurable ratio), then waits a random number of seconds,
+forever (stop it with Ctrl-C):
 
 ```
 48213
@@ -33,6 +33,7 @@ inclusive; `code_words` must not be empty.
 
 | Key | Meaning |
 |---|---|
-| `code_words` | Words to pick from |
+| `code_words` | Words to pick from (the sample uses the NATO alphabet) |
+| `number_ratio` | Share of lines that are numbers, `0.0` to `1.0` (default `0.5`); the rest are code words |
 | `numbers.min`, `numbers.max` | Range of the printed number |
 | `interval.min_seconds`, `interval.max_seconds` | Range of the pause between lines |
