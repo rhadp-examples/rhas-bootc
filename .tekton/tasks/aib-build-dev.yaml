@@ -103,6 +103,8 @@ spec:
         if [ -n "$REGISTRY_SECRET" ]; then
           echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d)" > "/tmp/auth.json"
           REGISTRY_SECRET="--registry-auth-file /tmp/auth.json"
+        elif [ -f /workspace/dockerconfig/.dockerconfigjson ]; then
+          REGISTRY_SECRET="--registry-auth-file /workspace/dockerconfig/.dockerconfigjson"
         fi
 
         WORKSPACE=$(params.workspace)

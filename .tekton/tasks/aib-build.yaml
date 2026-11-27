@@ -103,11 +103,11 @@ spec:
         REGISTRY_ARGS="--disk --push $(params.image-name):$(params.image-tag) --push-disk $(params.image-name)-disk:$(params.image-tag)"
 
         REGISTRY_SECRET=$(params.registry-secret)
-        echo "REGISTRY_SECRET: $REGISTRY_SECRET"
-        
         if [ -n "$REGISTRY_SECRET" ]; then
           echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d)" > "/tmp/auth.json"
           REGISTRY_SECRET="--registry-auth-file /tmp/auth.json"
+        elif [ -f /workspace/dockerconfig/.dockerconfigjson ]; then
+          REGISTRY_SECRET="--registry-auth-file /workspace/dockerconfig/.dockerconfigjson"
         fi
 
         BUILD_PARAMS="image build $(params.manifest) -n $(params.build-name) $OUTPUT_ARGS $REGISTRY_ARGS $REGISTRY_SECRET $(params.extra-args) --quiet --output-format json"
