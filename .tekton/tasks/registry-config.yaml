@@ -1,0 +1,38 @@
+kind: Task
+apiVersion: tekton.dev/v1beta1
+metadata:
+  name: registry-config
+spec:
+  description: |
+    Configure the registry for the build.
+  params:
+    - name: registry-secret
+      type: string
+      description: "The registry secret to use for the external registry"
+      default: ""
+
+  steps:
+    - name: config
+      image: "$(params.image)"
+      script: |
+        #!/usr/bin/env bash
+        set -x
+
+        source /venv/bin/activate
+        cd /workspace/source
+
+        # Extract the values from the service account and params
+        NAMESPACE=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
+        
+        cat ~/.config/containers/auth.json
+
+        REGISTRY_SECRET=$(params.registry-secret)
+        if [ -n "$REGISTRY_SECRET" ]; then
+          echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d)" > ~/.config/containers/auth.json
+        fi
+
+        cat ~/.config/containers/auth.json
+
+  workspaces:
+    - name: source
+      description: The workspace where the source code is located
