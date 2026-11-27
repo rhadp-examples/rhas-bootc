@@ -1,0 +1,32 @@
+# Run the number station application in the QM partition.
+
+name: bootc-qm
+
+image:
+  hostname: bootc-qm
+  #selinux_mode: enforcing
+
+qm:
+  memory_limit:
+    max: 30%
+
+  content:
+    rpms: []
+
+    container_images:
+      - source: ghcr.io/rhadp-examples/number-station-app
+        tag: latest
+        name: localhost/number-station-app
+    
+    add_files:
+      - path: /etc/containers/systemd/number-station.container
+        source_path: ../src/number-station/number-station.container
+
+image:
+  partitions:
+    var_qm:
+      relative_size: 0.3
+
+auth:
+  # "password"
+  root_password: $6$xoLqEUz0cGGJRx01$H3H/bFm0myJPULNMtbSsOFd/2BnHqHkMD92Sfxd.EKM9hXTWSmELG8cf205l6dktomuTcgKGGtGDgtvHVXSWU.
