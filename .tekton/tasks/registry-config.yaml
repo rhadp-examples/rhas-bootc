@@ -14,7 +14,7 @@ spec:
       type: string
       description: "Container image to run. Use to provide own image with extensions"
       default: "ghcr.io/rhadp/builder:latest"
-      
+
   steps:
     - name: config
       image: "$(params.image)"
@@ -40,3 +40,6 @@ spec:
   workspaces:
     - name: source
       description: The workspace where the source code is located
+    - name: dockerconfig
+      description: An optional workspace that allows providing a .docker/config.json file for Buildah to access the container registry. The file should be placed at the root of the Workspace with name config.json or .dockerconfigjson.
+      optional: true
