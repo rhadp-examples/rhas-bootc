@@ -31,6 +31,10 @@ spec:
       type: string
       description: "Build mode: image (ostree) or package (package-based)"
       default: "image"
+    - name: distro
+      type: string
+      description: "Distribution: autosd ..."
+      default: "autosd"
     - name: format
       type: string
       description: "Export format: qcow2, raw, simg, etc"
@@ -86,7 +90,7 @@ spec:
 
         # create caib build command parameters
         
-        OUTPUT_ARGS="--target $(params.target) --arch $(params.architecture) --mode $(params.mode) --format $(params.format)"
+        OUTPUT_ARGS="--target $(params.target) --arch $(params.architecture) --mode $(params.mode) --format $(params.format) --distro $(params.distro)"
         REGISTRY_ARGS="--internal-registry"
 
         WORKSPACE=$(params.workspace)
