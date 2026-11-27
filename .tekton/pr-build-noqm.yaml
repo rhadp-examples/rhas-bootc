@@ -15,7 +15,6 @@ metadata:
     pipelinesascode.tekton.dev/task-8: ".tekton/tasks/aib-cmd.yaml"
     pipelinesascode.tekton.dev/task-9: ".tekton/tasks/aib-workspace-create.yaml"
     pipelinesascode.tekton.dev/task-10: ".tekton/tasks/aib-workspace-exec.yaml"
-    pipelinesascode.tekton.dev/task-11: ".tekton/tasks/registry-config.yaml"
 
     # pipeline events
     pipelinesascode.tekton.dev/on-event: "[push,pull_request]"
@@ -55,7 +54,7 @@ spec:
       - name: image-tag
         default: latest
       - name: registry-secret
-        default: "" # ghcr-auth-secret
+        default: "" # default: ghcr-auth-secret
 
       # jumpstarter client config
       - name: namespace
@@ -128,7 +127,7 @@ spec:
         taskRef:
           name: aib-build
         runAfter:
-          - clone-repo #config-registry
+          - clone-repo
         params:
           - name: client-name
             value: $(tasks.setup-jmp.results.jmp-client-name)
@@ -173,6 +172,8 @@ spec:
             value: "j flasher flash oci://$(tasks.build-os.results.disk-image)"
           - name: image
             value: "ghcr.io/rhadp-examples/rhas-exporter:latest"
+          - name: registry-secret
+            value: $(params.registry-secret)
         workspaces:
           - name: source
             workspace: shared-workspace

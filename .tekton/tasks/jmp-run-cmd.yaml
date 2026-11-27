@@ -20,6 +20,10 @@ spec:
       type: string
       description: "Container image to run. Use to provide own image with extensions"
       default: "ghcr.io/rhadp/pipeline:latest"
+    - name: registry-secret
+      type: string
+      description: "The registry secret to use for the external registry"
+      default: ""
   
   steps:
     - name: run-cmd
@@ -50,6 +54,15 @@ spec:
         # Extract the values from the service account and params
         NAMESPACE=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
         CLIENT_NAME=$(params.client-name)
+
+        # Configure the registry secret
+        REGISTRY_SECRET=$(params.registry-secret)
+        if [ -n "$REGISTRY_SECRET" ]; then
+          echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d)" > "/tmp/auth.json"
+          export REGISTRY_AUTH_FILE="/tmp/auth.json"
+        elif [ -f /workspace/dockerconfig/.dockerconfigjson ]; then
+          export REGISTRY_AUTH_FILE="/workspace/dockerconfig/.dockerconfigjson"
+        fi
 
         # create the config loaction if it does not already exist
         CONFIG_DIR="/opt/app-root/.config/jumpstarter/clients"
