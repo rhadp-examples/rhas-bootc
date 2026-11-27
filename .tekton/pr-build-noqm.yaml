@@ -106,19 +106,19 @@ spec:
           - name: output
             workspace: shared-workspace
 
-      - name: config-registry
-        taskRef:
-          name: registry-config
-        runAfter:
-          - clone-repo
-        params:
-          - name: registry-secret
-            value: $(params.registry-secret)
-        workspaces:
-          - name: source
-            workspace: shared-workspace
-          - name: dockerconfig
-            workspace: docker-config
+      #- name: config-registry
+      #  taskRef:
+      #    name: registry-config
+      #  runAfter:
+      #    - clone-repo
+      #  params:
+      #    - name: registry-secret
+      #      value: $(params.registry-secret)
+      #  workspaces:
+      #    - name: source
+      #      workspace: shared-workspace
+      #    - name: dockerconfig
+      #      workspace: docker-config
 
       - name: get-lease
         taskRef:
@@ -142,7 +142,7 @@ spec:
         taskRef:
           name: aib-build
         runAfter:
-          - config-registry
+          - clone-repo #config-registry
         params:
           - name: client-name
             value: $(tasks.setup-jmp.results.jmp-client-name)
@@ -152,8 +152,8 @@ spec:
             value: $(params.image-name)
           - name: image-tag
             value: $(params.image-tag)
-          - name: registry-secret
-            value: $(params.registry-secret)
+          #- name: registry-secret
+          #  value: $(params.registry-secret)
           - name: manifest
             value: "$(params.manifest)"
           - name: target
@@ -190,6 +190,8 @@ spec:
         workspaces:
           - name: source
             workspace: shared-workspace
+          - name: dockerconfig
+            workspace: docker-config
 
       - name: validate
         taskRef:
