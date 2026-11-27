@@ -32,7 +32,7 @@ spec:
         # Extract the values from the service account and params
         NAMESPACE=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
         
-        cat ~/.config/containers/auth.json
+        mkdir -p ~/.config/containers
 
         REGISTRY_SECRET=$(params.registry-secret)
         if [ -n "$REGISTRY_SECRET" ]; then
