@@ -49,9 +49,9 @@ spec:
       - name: revision
       - name: sender
 
-      - name: container-image
-        default: ghcr.io/rhadp-examples/number-station-app:latest
-      - name: container-tag
+      - name: image-name
+        default: ghcr.io/rhadp-examples/bootc-noqm
+      - name: image-tag
         default: latest
 
       # jumpstarter client config
@@ -59,8 +59,6 @@ spec:
         default: auto-jumpstarter
       - name: name
         default: rhas-bootc
-      - name: image-name
-        default: ghcr.io/rhadp-examples/bootc-noqm
       - name: manifest
         default: "manifests/minimal.aib.yml"
       - name: exporter-labels
@@ -150,6 +148,8 @@ spec:
             value: $(context.pipelineRun.name)
           - name: image-name
             value: $(context.pipelineRun.image-name)
+          - name: image-tag
+            value: $(context.pipelineRun.image-tag)
           - name: manifest
             value: "$(params.manifest)"
           - name: target
