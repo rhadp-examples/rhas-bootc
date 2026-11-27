@@ -53,3 +53,5 @@ spec:
   workspaces:
     - name: source
       description: The workspace where the source code is located
+    - name: dockerconfig
+      description: The workspace where the dockerconfig is located

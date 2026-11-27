@@ -1,7 +1,7 @@
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
-  name: pr-build-validate
+  name: pr-build-noqm
   annotations:
     # pipeline tasks
     pipelinesascode.tekton.dev/task: "[git-clone]"
@@ -11,7 +11,7 @@ metadata:
     pipelinesascode.tekton.dev/task-4: ".tekton/tasks/jmp-release-lease.yaml"
     pipelinesascode.tekton.dev/task-5: ".tekton/tasks/jmp-cleanup.yaml"
     pipelinesascode.tekton.dev/task-6: ".tekton/tasks/jmp-run-cmd.yaml"
-    pipelinesascode.tekton.dev/task-7: ".tekton/tasks/aib-build-dev.yaml"
+    pipelinesascode.tekton.dev/task-7: ".tekton/tasks/aib-build.yaml"
     pipelinesascode.tekton.dev/task-8: ".tekton/tasks/aib-cmd.yaml"
     pipelinesascode.tekton.dev/task-9: ".tekton/tasks/aib-workspace-create.yaml"
     pipelinesascode.tekton.dev/task-10: ".tekton/tasks/aib-workspace-exec.yaml"
@@ -49,11 +49,18 @@ spec:
       - name: revision
       - name: sender
 
+      - name: container-image
+        default: ghcr.io/rhadp-examples/number-station-app:latest
+      - name: container-tag
+        default: latest
+
       # jumpstarter client config
       - name: namespace
         default: auto-jumpstarter
       - name: name
         default: rhas-bootc
+      - name: image-name
+        default: ghcr.io/rhadp-examples/bootc-noqm
       - name: manifest
         default: "manifests/minimal.aib.yml"
       - name: exporter-labels
@@ -130,6 +137,73 @@ spec:
           - name: source
             workspace: shared-workspace
 
+      - name: build-os
+        taskRef:
+          name: aib-build
+        runAfter:
+          - get-lease
+          - setup-workspace
+        params:
+          - name: client-name
+            value: $(tasks.setup-jmp.results.jmp-client-name)
+          - name: build-name
+            value: $(context.pipelineRun.name)
+          - name: image-name
+            value: $(context.pipelineRun.image-name)
+          - name: manifest
+            value: "$(params.manifest)"
+          - name: target
+            value: "qemu"
+          - name: architecture
+            value: "arm64"
+          - name: mode
+            value: "image"
+          - name: format
+            value: "qcow2"
+          #- name: extra-args
+          #  value: "-o ./images/minimal.qcow2"
+        workspaces:
+          - name: source
+            workspace: shared-workspace
+          - name: dockerconfig
+            workspace: docker-config
+
+      - name: flash
+        taskRef:
+          name: jmp-run-cmd
+        runAfter:
+          - build-os
+        params:
+          - name: client-name
+            value: $(tasks.setup-jmp.results.jmp-client-name)
+          - name: jmp-lease-id
+            value: $(tasks.get-lease.results.jmp-lease-id)
+          - name: jmp-cmd
+            value: "j flasher flash oci://$(tasks.build-os.results.disk-image)"
+          - name: image
+            value: "ghcr.io/rhadp-examples/rhas-exporter:latest"
+        workspaces:
+          - name: source
+            workspace: shared-workspace
+
+      - name: validate
+        taskRef:
+          name: jmp-run-cmd
+        runAfter:
+          - flash
+        params:
+          - name: client-name
+            value: $(tasks.setup-jmp.results.jmp-client-name)
+          - name: jmp-lease-id
+            value: $(tasks.get-lease.results.jmp-lease-id)
+          - name: jmp-cmd
+            value: "pytest tests/boot_test.py"
+          - name: image
+            value: "ghcr.io/rhadp-examples/rhas-exporter:latest"
+        workspaces:
+          - name: source
+            workspace: shared-workspace
+
     finally:
       - name: cleanup
         taskRef:
@@ -159,3 +233,6 @@ spec:
     - name: github-auth
       secret:
         secretName: github-auth-config
+    - name: docker-config
+      secret:
+        secretName: ghcr-auth-secret
