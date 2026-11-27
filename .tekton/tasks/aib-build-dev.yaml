@@ -84,12 +84,17 @@ spec:
         # Set the Jumpstarter environment variables
         export JMP_CLIENT_CONFIG="$CONFIG_DIR/$CLIENT_NAME.yaml"
 
+        # create caib build command parameters
+        
+        OUTPUT_ARGS="--target $(params.target) --arch $(params.architecture) --mode $(params.mode) --format $(params.format)"
+        REGISTRY_ARGS="--internal-registry"
+
         WORKSPACE=$(params.workspace)
         if [ -n "$WORKSPACE" ]; then
           WORKSPACE="--workspace $WORKSPACE"
         fi
 
-        BUILD_PARAMS="image build-dev $(params.manifest) -n $(params.build-name) --internal-registry $WORKSPACE --target $(params.target) --arch $(params.architecture) --mode $(params.mode) --format $(params.format) $(params.extra-args) --quiet --output-format json"
+        BUILD_PARAMS="image build-dev $(params.manifest) -n $(params.build-name) $OUTPUT_ARGS $REGISTRY_ARGS $WORKSPACE $(params.extra-args) --quiet --output-format json"
         echo "caib $BUILD_PARAMS"
         caib $BUILD_PARAMS > /tmp/aib.json
         CAIB_EXIT_CODE=$?

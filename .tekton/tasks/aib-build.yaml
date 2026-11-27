@@ -91,11 +91,8 @@ spec:
         # Set the Jumpstarter environment variables
         export JMP_CLIENT_CONFIG="$CONFIG_DIR/$CLIENT_NAME.yaml"
 
-        #WORKSPACE=$(params.workspace)
-        #if [ -n "$WORKSPACE" ]; then
-        #  WORKSPACE="--workspace $WORKSPACE"
-        #fi
-
+        # create caib build command parameters
+        
         OUTPUT_ARGS="--target $(params.target) --arch $(params.architecture) --mode $(params.mode) --format $(params.format)"
         REGISTRY_ARGS="--disk --push $(params.image-name):$(params.image-tag) --push-disk $(params.image-name)-disk:$(params.image-tag)"
 
