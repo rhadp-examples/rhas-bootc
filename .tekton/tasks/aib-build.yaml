@@ -104,8 +104,7 @@ spec:
 
         REGISTRY_SECRET=$(params.registry-secret)
         if [ -n "$REGISTRY_SECRET" ]; then
-          echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data}')" > "/tmp/auth.json"
-          cat /tmp/auth.json
+          echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d)" > "/tmp/auth.json"
           REGISTRY_SECRET="--registry-auth-file /tmp/auth.json"
         fi
 

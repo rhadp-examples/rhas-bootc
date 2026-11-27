@@ -86,7 +86,7 @@ spec:
         mkdir -p $CONFIG_DIR
 
         # write the jumpstarter config to the expected location
-        echo "$(oc -n $NAMESPACE get secret $CLIENT_NAME -o jsonpath='{.data.config}' | base64 -d)" > "$CONFIG_DIR/$CLIENT_NAME.yaml"
+        echo "$(oc -n $NAMESPACE get secret $CLIENT_NAME -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d)" > "$CONFIG_DIR/$CLIENT_NAME.yaml"
 
         # Use the client name provided in the parameter
         jmp config client use $CLIENT_NAME
@@ -101,7 +101,7 @@ spec:
 
         REGISTRY_SECRET=$(params.registry-secret)
         if [ -n "$REGISTRY_SECRET" ]; then
-          echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data}')" > "/tmp/auth.json"
+          echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d)" > "/tmp/auth.json"
           REGISTRY_SECRET="--registry-auth-file /tmp/auth.json"
         fi
 
