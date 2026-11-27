@@ -13,12 +13,18 @@ spec:
     - name: build-name
       type: string
       description: "The build name to use for the asset creation"
+    # build context parameters
     - name: manifest
       type: string
       description: "The manifest.aib.yml to build"
     - name: workspace
       type: string
       default: ""
+    - name: registry-secret
+      type: string
+      description: "The registry secret to use for the external registry"
+      default: ""
+    # build parameters
     - name: target
       type: string
       description: "Target platform"
@@ -93,12 +99,18 @@ spec:
         OUTPUT_ARGS="--target $(params.target) --arch $(params.architecture) --mode $(params.mode) --format $(params.format) --distro $(params.distro)"
         REGISTRY_ARGS="--internal-registry"
 
+        REGISTRY_SECRET=$(params.registry-secret)
+        if [ -n "$REGISTRY_SECRET" ]; then
+          echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data}')" > "/tmp/auth.json"
+          REGISTRY_SECRET="--registry-auth-file /tmp/auth.json"
+        fi
+
         WORKSPACE=$(params.workspace)
         if [ -n "$WORKSPACE" ]; then
           WORKSPACE="--workspace $WORKSPACE"
         fi
 
-        BUILD_PARAMS="image build-dev $(params.manifest) -n $(params.build-name) $OUTPUT_ARGS $REGISTRY_ARGS $WORKSPACE $(params.extra-args) --quiet --output-format json"
+        BUILD_PARAMS="image build-dev $(params.manifest) -n $(params.build-name) $OUTPUT_ARGS $REGISTRY_ARGS $REGISTRY_SECRET $WORKSPACE $(params.extra-args) --quiet --output-format json"
         echo "caib $BUILD_PARAMS"
         caib $BUILD_PARAMS > /tmp/aib.json
         CAIB_EXIT_CODE=$?

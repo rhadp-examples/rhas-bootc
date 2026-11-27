@@ -53,6 +53,8 @@ spec:
         default: ghcr.io/rhadp-examples/bootc-noqm
       - name: image-tag
         default: latest
+      - name: registry-secret
+        default: "ghcr-auth-secret"
 
       # jumpstarter client config
       - name: namespace
@@ -135,6 +137,8 @@ spec:
             value: $(params.image-name)
           - name: image-tag
             value: $(params.image-tag)
+          - name: registry-secret
+            value: $(params.registry-secret)
           - name: manifest
             value: "$(params.manifest)"
           - name: target
