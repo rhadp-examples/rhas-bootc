@@ -6,9 +6,9 @@ image:
   hostname: bootc-qm
   #selinux_mode: enforcing
 
-  partitions:
-    var_qm:
-      relative_size: 0.3
+  #partitions:
+  #  var_qm:
+  #    relative_size: 0.3
 
 qm:
   memory_limit:
@@ -22,9 +22,9 @@ qm:
         tag: latest
         name: localhost/number-station-app
     
-    add_files:
-      - path: /etc/containers/systemd/number-station.container
-        source_path: ../src/number-station/number-station.container
+    #add_files:
+    #  - path: /etc/containers/systemd/number-station.container
+    #    source_path: ../src/number-station/number-station.container
 
 auth:
   # "password"
