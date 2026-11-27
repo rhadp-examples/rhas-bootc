@@ -9,7 +9,7 @@ metadata:
 components:
   - name: runtime
     container:
-      image: ghcr.io/rhadp/codespaces:latest
+      image: ghcr.io/rhadp-examples/rhas-starter:latest
       memoryLimit: "4Gi"
       memoryRequest: "2Gi"
       cpuLimit: "4"
