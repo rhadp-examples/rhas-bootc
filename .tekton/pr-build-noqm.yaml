@@ -106,20 +106,6 @@ spec:
           - name: output
             workspace: shared-workspace
 
-      - name: config-registry
-        taskRef:
-          name: registry-config
-        runAfter:
-          - clone-repo
-        params:
-          - name: registry-secret
-            value: $(params.registry-secret)
-        workspaces:
-          - name: source
-            workspace: shared-workspace
-          - name: dockerconfig
-            workspace: docker-config
-
       - name: get-lease
         taskRef:
           name: jmp-get-lease
