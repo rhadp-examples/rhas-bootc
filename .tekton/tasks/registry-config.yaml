@@ -10,7 +10,11 @@ spec:
       type: string
       description: "The registry secret to use for the external registry"
       default: ""
-
+    - name: image
+      type: string
+      description: "Container image to run. Use to provide own image with extensions"
+      default: "ghcr.io/rhadp/builder:latest"
+      
   steps:
     - name: config
       image: "$(params.image)"
