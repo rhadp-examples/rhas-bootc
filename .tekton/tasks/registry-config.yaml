@@ -26,6 +26,11 @@ spec:
         ls -la /workspace/source
         ls -la /workspace/dockerconfig
         
+        cat /workspace/dockerconfig/.dockerconfigjson
+        echo "--------------------------------"
+        cat ~/.docker/config.json
+        echo "--------------------------------"
+
         source /venv/bin/activate
         cd /workspace/source
 
