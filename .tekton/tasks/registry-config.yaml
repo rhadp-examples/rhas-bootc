@@ -22,6 +22,10 @@ spec:
         #!/usr/bin/env bash
         set -x
 
+        pwd 
+        ls -la /workspace/source
+        ls -la /workspace/dockerconfig
+        
         source /venv/bin/activate
         cd /workspace/source
 
