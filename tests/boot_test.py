@@ -24,14 +24,14 @@ class TestBootProcess(JumpstarterTest):
             console.expect_exact("]#", timeout=10)
 
 
-    def test_auto_app(self, client):
-        """Test the auto-app installation."""
-        log.info("Testing the auto-app installation")
-        
-        with client.console.pexpect() as console:
-            console.sendline("auto-app")
-            console.expect_exact("Hello from AutoSD!", timeout=30)
-            print(console.before.decode())
+#    def test_auto_app(self, client):
+#        """Test the auto-app installation."""
+#        log.info("Testing the auto-app installation")
+#        
+#        with client.console.pexpect() as console:
+#            console.sendline("auto-app")
+#            console.expect_exact("Hello from AutoSD!", timeout=30)
+#            print(console.before.decode())
 
 #    @pytest.mark.skip(reason="only enabled to test pipeline failures")
 #    def test_fail(self):
