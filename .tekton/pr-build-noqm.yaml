@@ -60,7 +60,7 @@ spec:
       - name: name
         default: rhas-bootc
       - name: manifest
-        default: "manifests/bootc-noqm.yml"
+        default: "manifests/bootc-noqm.aib.yml"
       - name: exporter-labels
         type: array
         default:
