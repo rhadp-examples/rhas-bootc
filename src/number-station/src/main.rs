@@ -1,4 +1,11 @@
-use std::{env, error::Error, fs, process, thread, time::Duration};
+use std::{
+    env,
+    error::Error,
+    fs,
+    io::{self, Write},
+    process, thread,
+    time::Duration,
+};
 
 use rand::{seq::SliceRandom, Rng};
 use serde::Deserialize;
@@ -60,14 +67,20 @@ fn main() {
     });
 
     let mut rng = rand::thread_rng();
+    let mut stdout = io::stdout();
     loop {
-        // Each line is either a number or a code word, weighted by number_ratio.
-        if rng.gen_bool(config.number_ratio) {
-            println!("{}", rng.gen_range(config.numbers.min..=config.numbers.max));
+        // Each transmission is either a number or a code word, weighted by number_ratio.
+        let text = if rng.gen_bool(config.number_ratio) {
+            rng.gen_range(config.numbers.min..=config.numbers.max).to_string()
         } else {
             let word = config.code_words.choose(&mut rng).expect("code_words is not empty");
-            println!("{word}");
-        }
+            word.clone()
+        };
+
+        // Overwrite the previous transmission on the same line: return to the
+        // start of the line, print, and clear whatever is left of a longer one.
+        let _ = write!(stdout, "\r{text}\x1b[K");
+        let _ = stdout.flush();
 
         let secs = rng.gen_range(config.interval.min_seconds..=config.interval.max_seconds);
         thread::sleep(Duration::from_secs(secs));

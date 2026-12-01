@@ -2,13 +2,12 @@
 
 A small demo app that prints either a random number or a random code word to
 stdout (in a configurable ratio), then waits a random number of seconds,
-forever (stop it with Ctrl-C):
+forever (stop it with Ctrl-C). Each transmission overwrites the previous one
+on the same line (a carriage return, the text, then an ANSI clear-to-end-of-line),
+so no newlines are printed:
 
 ```
-48213
-DELTA
-907
-ALPHA
+48213   ->   DELTA   ->   907   ->   ALPHA     (all on one line)
 ```
 
 ## Build
@@ -58,6 +57,6 @@ inclusive; `code_words` must not be empty.
 | Key | Meaning |
 |---|---|
 | `code_words` | Words to pick from (the sample uses the NATO alphabet) |
-| `number_ratio` | Share of lines that are numbers, `0.0` to `1.0` (default `0.5`); the rest are code words |
+| `number_ratio` | Share of transmissions that are numbers, `0.0` to `1.0` (default `0.5`); the rest are code words |
 | `numbers.min`, `numbers.max` | Range of the printed number |
-| `interval.min_seconds`, `interval.max_seconds` | Range of the pause between lines |
+| `interval.min_seconds`, `interval.max_seconds` | Range of the pause between transmissions |
