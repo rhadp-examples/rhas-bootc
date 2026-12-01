@@ -149,8 +149,10 @@ spec:
             value: "image"
           - name: format
             value: "qcow2"
-          #- name: extra-args
-          #  value: "-o ./images/minimal.qcow2"
+          # Reuse the cached builder: pushing a refreshed builder through the
+          # cluster registry route fails with connection resets.
+          - name: extra-args
+            value: "--builder-cache-policy reuse"
         workspaces:
           - name: source
             workspace: shared-workspace
