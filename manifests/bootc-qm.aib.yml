@@ -10,6 +10,10 @@ image:
   #  var_qm:
   #    relative_size: 0.3
 
+contents:
+  rpm:
+    - ncurses
+    
 qm:
   memory_limit:
     max: 30%
