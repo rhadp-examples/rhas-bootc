@@ -20,11 +20,11 @@ qm:
     container_images:
       - source: ghcr.io/rhadp-examples/number-station-app
         tag: latest
-        name: localhost/number-station-app
+        name: ghcr.io/rhadp-examples/number-station-app
     
-    #add_files:
-    #  - path: /etc/containers/systemd/number-station.container
-    #    source_path: ../src/number-station/number-station.container
+    add_files:
+      - path: /etc/containers/systemd/number-station.container
+        source_path: ../src/number-station/number-station.container
 
 auth:
   # "password"
