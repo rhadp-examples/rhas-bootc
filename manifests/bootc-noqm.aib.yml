@@ -4,7 +4,7 @@ name: bootc-noqm
 
 image:
   hostname: bootc-noqm
-  #selinux_mode: enforcing
+  # selinux_mode: enforcing
 
 content:
   rpms: []
