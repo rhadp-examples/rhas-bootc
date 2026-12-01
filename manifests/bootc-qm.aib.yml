@@ -10,8 +10,8 @@ image:
   #  var_qm:
   #    relative_size: 0.3
 
-contents:
-  rpm:
+content:
+  rpms:
     - ncurses
     
 qm:
