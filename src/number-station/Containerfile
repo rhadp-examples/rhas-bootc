@@ -15,3 +15,4 @@ COPY number-station.toml /etc/number-station/number-station.toml
 # start number-station when the container starts
 COPY --chmod=0755 start.sh /usr/bin/start-number-station
 CMD ["/usr/bin/start-number-station"]
+
