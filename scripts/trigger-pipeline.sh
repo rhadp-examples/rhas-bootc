@@ -139,7 +139,7 @@ PAYLOAD=$(jq -n \
         committer: { name: $sender, email: ($sender + "@users.noreply.github.com"), username: $sender },
         added: [],
         removed: [],
-        modified: ["src/main.cpp"]
+        modified: ["manifests/bootc-qm.aib.yml"]
       }
     ]
   }')

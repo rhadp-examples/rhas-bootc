@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 
-set -euo pipefail
+#set -euo pipefail
 
 BUILDER_NAMESPACE="automotive-dev-operator-system"
 JUMPSTARTER_NAMESPACE="auto-jumpstarter"
 
-if [ "$#" -ne 1 ]; then
-  echo "Usage: $(basename "$0") GITHUB_PAT" >&2
+if [ "$#" -ne 2 ]; then
+  echo "Usage: $(basename "$0") GITHUB_USERNAME GITHUB_PAT" >&2
+  echo "  GITHUB_USERNAME: the GitHub username to use for setting up the buildspace." >&2
   echo "  GITHUB_PAT: the GitHub Personal Access Token to use for setting up the buildspace." >&2
   exit 1
 fi
 
-# get the GitHub Personal Access Token from the command line
-GIT_PAT=$1
+# get the GitHub username and PAT from the command line
+GIT_USERNAME=$1
+GIT_PAT=$2
 
 # get the GitHub repository name from the remote URL
 GIT_REMOTE_URL=$(git remote get-url origin)
@@ -57,10 +59,22 @@ oc adm policy add-role-to-group view platform-users -n $NAMESPACE
 oc adm policy add-role-to-group edit platform-users -n $NAMESPACE
 
 # create configmaps
+if oc get configmap jumpstarter-devspaces-config -n "$NAMESPACE" &>/dev/null; then
+  oc delete configmap jumpstarter-devspaces-config -n "$NAMESPACE"
+  echo "Waiting for configmap jumpstarter-devspaces-config to be deleted..."
+  sleep 10
+fi
+
 oc create configmap jumpstarter-devspaces-config -n $NAMESPACE \
 --from-literal=JUMPSTARTER_GRPC_ENDPOINT="grpc.$JUMPSTARTER_NAMESPACE.$BASE_URL" \
 --from-literal=JUMPSTARTER_LOGIN_ENDPOINT="login.$JUMPSTARTER_NAMESPACE.$BASE_URL" \
 --from-literal=JUMPSTARTER_NAMESPACE=$JUMPSTARTER_NAMESPACE
+
+if oc get configmap builder-devspaces-config -n "$NAMESPACE" &>/dev/null; then
+  oc delete configmap builder-devspaces-config -n "$NAMESPACE"
+  echo "Waiting for configmap builder-devspaces-config to be deleted..."
+  sleep 10
+fi
 
 oc create configmap builder-devspaces-config -n $NAMESPACE \
   --from-literal=CAIB_SERVER="https://ado-build-api-$BUILDER_NAMESPACE.$BASE_URL" \
@@ -105,6 +119,33 @@ stringData:
       helper = store
   .git-credentials: |
     https://${GIT_USERNAME}:${GIT_PAT}@github.com
+EOF
+
+# create the github container registry secret used by the pipeline to pull the container images
+if oc get secret ghcr-auth-secret -n "$NAMESPACE" &>/dev/null; then
+  oc delete secret ghcr-auth-secret -n "$NAMESPACE"
+  echo "Waiting for secret gghcr-auth-secret to be deleted..."
+  sleep 10
+fi
+
+oc create -f - <<-EOF
+kind: Secret
+apiVersion: v1
+metadata:
+  name: ghcr-auth-secret
+  namespace: $NAMESPACE
+  labels:
+    app.kubernetes.io/part-of: rhas
+type: Opaque
+stringData:
+  .dockerconfigjson: |
+      {
+        "auths": {
+          "ghcr.io": {
+            "auth": "$(echo -n "${GIT_USERNAME}:${GIT_PAT}" | base64)"
+          }
+        }
+      }
 EOF
 
 # PAC endpoint setup
