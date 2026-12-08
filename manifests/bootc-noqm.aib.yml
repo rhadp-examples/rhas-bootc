@@ -7,7 +7,11 @@ image:
   # selinux_mode: enforcing
 
 content:
-  rpms: []
+  rpms:
+    - ncurses
+    # The QEMU VM has no RTC, so the clock starts at systemd's built-in epoch
+    # and TLS to registries (bootc update) fails until NTP corrects it.
+    - chrony
 
   container_images:
     - source: ghcr.io/rhadp-examples/number-station-app
