@@ -60,4 +60,3 @@ inclusive; `code_words` must not be empty.
 | `number_ratio` | Share of transmissions that are numbers, `0.0` to `1.0` (default `0.5`); the rest are code words |
 | `numbers.min`, `numbers.max` | Range of the printed number |
 | `interval.min_seconds`, `interval.max_seconds` | Range of the pause between transmissions |
-
