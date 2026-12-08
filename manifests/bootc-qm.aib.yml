@@ -13,7 +13,14 @@ image:
 content:
   rpms:
     - ncurses
-    
+    # The QEMU VM has no RTC, so the clock starts at systemd's built-in epoch
+    # and TLS to registries (bootc update) fails until NTP corrects it.
+    - chrony
+
+  systemd:
+    enabled_services:
+      - chronyd.service
+
 qm:
   memory_limit:
     max: 30%
