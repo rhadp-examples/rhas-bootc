@@ -131,6 +131,9 @@ spec:
         params:
           - name: cmd
             value: "echo 'prepare build'"
+        workspaces:
+          - name: source
+            workspace: shared-workspace
 
       - name: build-os
         taskRef:
