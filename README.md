@@ -35,9 +35,11 @@ PID changes between boots, so look it up each time:
 ```shell
 QM_PID=$(pgrep -f '^/sbin/init systemd.getty_auto=no' | head -1)
 
+nsenter -t "$QM_PID" -a /bin/bash
+
 nsenter -t "$QM_PID" -a podman ps
 nsenter -t "$QM_PID" -a journalctl -u number-station -f
-nsenter -t "$QM_PID" -a /bin/bash
+
 ```
 
 `crun --root /run/qm/crun exec qm <cmd>` is not a substitute: QM runs with a

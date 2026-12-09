@@ -6,13 +6,18 @@ metadata:
     # pipeline tasks
     pipelinesascode.tekton.dev/task: "[git-clone]"
     pipelinesascode.tekton.dev/task-1: ".tekton/tasks/bash.yaml"
+    pipelinesascode.tekton.dev/task-2: ".tekton/tasks/tag-image.yaml"
 
     # pipeline events
     pipelinesascode.tekton.dev/on-event: "[push,pull_request]"
     pipelinesascode.tekton.dev/on-target-branch: "[main]"
     
-    pipelinesascode.tekton.dev/on-path-change: "[src/number-station/**]"
+    # pipeline path change
+    pipelinesascode.tekton.dev/on-path-change: "[src/number-station/**,.tekton/**]"
     pipelinesascode.tekton.dev/cancel-in-progress: "true"
+
+    # How many runs we want to keep in the pipeline history
+    pipelinesascode.tekton.dev/max-keep-runs: "3"
 spec:
   params:
     # git repository (PAC template vars)
@@ -41,7 +46,7 @@ spec:
       - name: sender
       
       - name: container-image
-        default: ghcr.io/rhadp-examples/number-station-app:latest
+        default: ghcr.io/rhadp-examples/number-station-app
       - name: container-context
         default: ./src/number-station
       - name: container-dockerfile
@@ -68,7 +73,7 @@ spec:
       - name: build-container
         params:
           - name: IMAGE
-            value: "$(params.container-image)"
+            value: "$(params.container-image):$(params.revision)"
           - name: CONTEXT
             value: "$(params.container-context)"
           - name: DOCKERFILE

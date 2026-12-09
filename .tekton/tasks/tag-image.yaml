@@ -13,6 +13,10 @@ spec:
       description: URL of the image where the image from source should be copied to
       type: string
       default: ""
+    - name: registry-secret
+      type: string
+      description: "The registry secret to use for the external registry"
+      default: ""
   steps:
     - name: tag-image
       image: registry.redhat.io/rhel9/skopeo:latest
@@ -22,7 +26,25 @@ spec:
       script: |
         #!/usr/bin/env bash
 
-        skopeo copy --authfile=/workspace/dockerconfig/config.json docker://$(params.source-image-tag) docker://$(params.target-image-tag)
+        # Extract values from the service account and params
+        NAMESPACE=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
+
+        REGISTRY_SECRET=$(params.registry-secret)
+        if [ -n "$REGISTRY_SECRET" ]; then
+          echo "$(oc -n $NAMESPACE get secret $REGISTRY_SECRET -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d)" > "/tmp/auth.json"
+          REGISTRY_SECRET="--authfile /tmp/auth.json"
+        elif [ -f /workspace/dockerconfig/.dockerconfigjson ]; then
+          REGISTRY_SECRET="--authfile /workspace/dockerconfig/.dockerconfigjson"
+        fi
+
+        COPY_PARAMS="copy $REGISTRY_SECRET docker://$(params.source-image-tag) docker://$(params.target-image-tag)"
+        skopeo $COPY_PARAMS
+        SKOPEO_EXIT_CODE=$?
+
+        if [ $SKOPEO_EXIT_CODE -ne 0 ]; then
+          echo "skopeo command failed with exit code $SKOPEO_EXIT_CODE"
+          exit $SKOPEO_EXIT_CODE
+        fi
 
       securityContext:
         runAsNonRoot: true
