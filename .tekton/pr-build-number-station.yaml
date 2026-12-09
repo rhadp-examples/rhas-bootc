@@ -52,6 +52,9 @@ spec:
       - name: container-dockerfile
         default: ./src/number-station/Containerfile
 
+      - name: registry-secret
+        default: "" # default: ghcr-auth-secret
+
     workspaces:
       - name: shared-workspace
 
@@ -96,6 +99,22 @@ spec:
         workspaces:
           - name: source
             workspace: shared-workspace
+          - name: dockerconfig
+            workspace: docker-config
+
+      - name: tag-image
+        params:
+          - name: source-image-tag
+            value: "$(params.container-image):$(params.revision)"
+          - name: target-image-tag
+            value: "$(params.container-image):latest"
+          - name: registry-secret
+            value: "$(params.registry-secret)"
+        runAfter:
+          - build-container
+        taskRef:
+          name: tag-image
+        workspaces:
           - name: dockerconfig
             workspace: docker-config
 
