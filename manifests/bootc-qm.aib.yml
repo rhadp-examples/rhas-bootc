@@ -30,7 +30,7 @@ qm:
 
     container_images:
       - source: ghcr.io/rhadp-examples/number-station-app
-        tag: latest
+        tag: "${NUMBER_STATION_REVISION}"
         name: ghcr.io/rhadp-examples/number-station-app
     
     add_files:
