@@ -28,10 +28,10 @@ RUN uv venv --clear /venv && \
         "git+${QEMU_EXPORTER_REPO}@${QEMU_EXPORTER_VERSION}#subdirectory=packages/rhas-driver-power"
 
 # install syft. see https://github.com/anchore/syft#installation
-RUN curl -sSfL https://get.anchore.io/syft | sudo sh -s -- -b /usr/local/bin
+RUN curl -sSfL https://get.anchore.io/syft | sh -s -- -b /usr/local/bin
 
 # install grype. see https://github.com/anchore/grype#installation
-RUN curl -sSfL https://get.anchore.io/grype | sudo sh -s -- -b /usr/local/bin
+RUN curl -sSfL https://get.anchore.io/grype | sh -s -- -b /usr/local/bin
 
 # install cosign. see https://github.com/sigstore/cosign#installation
 RUN if [ "$ARCH" = "arm64" ]; then cosign_arch=arm64; else cosign_arch=amd64; fi; \
