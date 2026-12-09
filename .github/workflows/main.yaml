@@ -1,0 +1,22 @@
+name: build all containers
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'containers/**'
+      - '.github/workflows/**'
+
+jobs:
+  build-rhas-bootc:
+    uses: ./.github/workflows/build.yaml
+    with:
+      container_name: rhas-bootc
+    secrets: inherit
+    permissions:
+      packages: write
+      contents: read
+      id-token: write
+      attestations: write
