@@ -77,23 +77,9 @@ spec:
       - name: shared-workspace
 
     tasks:
-      - name: setup-jmp
-        taskRef:
-          name: jmp-setup-client
-        params:
-          - name: client-name
-            value: $(params.sender)-$(context.pipelineRun.name)
-          - name: namespace
-            value: $(params.namespace)
-        workspaces:
-          - name: source
-            workspace: shared-workspace
-
       - name: clone-repo
         taskRef:
           name: git-clone
-        runAfter:
-          - setup-jmp
         params:
           - name: url
             value: "$(params.repo_url)"
@@ -105,11 +91,25 @@ spec:
           - name: output
             workspace: shared-workspace
 
+      - name: setup-jmp
+        taskRef:
+          name: jmp-setup-client
+        runAfter:
+          - clone-repo
+        params:
+          - name: client-name
+            value: $(params.sender)-$(context.pipelineRun.name)
+          - name: namespace
+            value: $(params.namespace)
+        workspaces:
+          - name: source
+            workspace: shared-workspace
+
       - name: get-lease
         taskRef:
           name: jmp-get-lease
         runAfter:
-          - clone-repo
+          - setup-jmp
         params:
           - name: client-name
             value: $(tasks.setup-jmp.results.jmp-client-name)
