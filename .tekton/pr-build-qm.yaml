@@ -39,12 +39,6 @@ spec:
     nodeSelector:
       auto.node-role/builder: "true"
     
-    #tolerations:
-    #  - key: "architecture"
-    #    operator: "equal"
-    #    value: "arm"
-    #    effect: "NoSchedule"
-
   pipelineSpec:
     params:
       # git repository (PAC template vars)
