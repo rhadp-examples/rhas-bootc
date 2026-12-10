@@ -15,6 +15,7 @@ Demonstrate over-the-air updates for bootc-based AutoSD vehicles with a QM parti
 - An operator's "update now" reaches an online vehicle and starts its reconcile within 10 s.
 - Connecting a trailer (an in-vehicle signal) starts the pre-staged, entitled trailer feature within 10 s, also while the vehicle has no cloud connection.
 - The demo runs with at least two vehicle types, three fleets, two real AutoSD instances and 50 simulated vehicles at once.
+- `oc apply -k` on an empty OpenShift namespace brings up the whole cloud side (fleet service, Zenoh router, dashboard, simulated vehicles), and the dashboard opens after an OpenShift login.
 
 ## Non-goals
 
@@ -23,7 +24,7 @@ Demonstrate over-the-air updates for bootc-based AutoSD vehicles with a QM parti
 - Image deltas, download windows and schedules, and metered-network handling. Downloads start as soon as an update is detected.
 - Delivering secrets (credentials, certificates) to apps. The only key material handled is the vehicle's own identity.
 - Signing images and verifying signatures. The vehicle accepts only digest-pinned images of its own vehicle type; signing with cosign and verifying on the vehicle is a later PRD.
-- Authenticating operators. The dashboard and the fleet service's operator API are open to anyone who can reach them on the cluster; a later PRD adds login.
+- Authenticating `otactl` and the fleet service's operator API: both are open to anyone who can reach them on the cluster. Only the dashboard asks for a login (OpenShift's); per-user roles and permissions are a later PRD.
 - Renewing and revoking vehicle certificates. A certificate is valid for 365 days; deleting a vehicle does not revoke it.
 - The Qualcomm SA8775P and its A/B-slot bootloader. It follows the TI SK-AM69 in a later PRD.
 - Updating, restarting or reconfiguring the QM partition itself apart from the OS image. QM changes only with the OS.
@@ -31,6 +32,7 @@ Demonstrate over-the-air updates for bootc-based AutoSD vehicles with a QM parti
 - Compatibility with the flightctl API. The data model follows flightctl's (vehicle spec and status, fleets, templates) so a later move is possible, but no flightctl client or server is used.
 - SOME/IP, MQTT and BlueChi. All OTA messages go over uProtocol on Zenoh.
 - A functional-safety argument (freedom from interference, ASIL). The partition split is shown, not certified.
+- The design-system template's Cloudflare Workers target and its Google sign-in. The dashboard ships only as a container on OpenShift.
 
 ## Background
 
@@ -39,6 +41,7 @@ Demonstrate over-the-air updates for bootc-based AutoSD vehicles with a QM parti
 - QM is a container started by `qmc` with `crun`, with its own systemd and podman; the apps in it are nested containers, invisible to host podman. Its writable state lives under `/var/qm` and survives an OS rollback; its root filesystem is part of the OS image. The README describes inspecting it with `nsenter`.
 - Tekton pipelines run by Pipelines as Code on an OpenShift cluster build the images and boot them on QEMU through Jumpstarter (`.tekton/pr-build-qm.yaml`, `tests/boot_test.py`). No tracked pipeline signs the images today.
 - Two projects shaped the design. flightctl's device spec and status, fleets with label selectors and templates, and its update states are the model for the fleet service. shetze/auto-apps shows how a host service and a QM service share a socket directory mounted into QM through `/etc/qmc.conf.d`, and how a privileged host helper accepts only an allowlist of operations from QM.
+- agent-fox-dev/webui-design-system is a template to copy, not a package to depend on: a design system (Tailwind CSS v4, shadcn/ui components, light and dark following the system), an application frame with tabs, sample pages, a Hono server on Node.js 22 that serves the site and an API, and Google sign-in. Its container listens on 8080, answers `GET /healthz`, keeps no state, and needs `PUBLIC_ORIGIN` behind a proxy that ends TLS.
 
 ## Requirements
 
@@ -142,13 +145,31 @@ A feature may name an in-vehicle signal (`trailer=connected`). When the signal t
 
 When an entitlement expires or the operator removes a feature, the feature is stopped, and its unit, config, image and data are deleted within one reconcile. Stopping a running feature is disruptive, so in safe mode its removal waits for both approvals; a feature that is only staged is removed at once.
 
+### Flow: Deploying the cloud side on OpenShift
+
+How the operator brings up and keeps the cloud side running.
+
+The operator runs `oc apply -k` on the repository's Kustomize manifests (new) for a namespace. The fleet service and the Zenoh router start and report ready within 120 s; `otactl` reaches the fleet service's operator API through a route, and vehicles reach the Zenoh router through a passthrough route over TLS. Each later part of this PRD (dashboard, simulated vehicles) adds itself to the same manifests. The images are built by the repository's Tekton setup and pulled from `ghcr.io/rhadp-examples`.
+
+The fleet service's state (vehicle types, fleets, releases, vehicles, enrollments, entitlements, the last inventory of each vehicle, and the key that signs vehicle certificates) survives a restart or redeployment of its pod. Losing it would orphan every enrolled vehicle.
+
+Constraint: every cloud component runs under OpenShift's default `restricted-v2` security context: an arbitrary non-root user, no added capabilities, no host access.
+
+Failures: an image that cannot be pulled leaves its pod in `ImagePullBackOff` and the rest running; a component that fails its readiness probe gets no traffic from its route; applying the manifests again changes only what differs and keeps the fleet service's state.
+
 ### Dashboard and operator CLI
 
 Everything the operator does and sees, in a web dashboard on OpenShift and in `otactl` (new).
 
+Constraint: the dashboard is built from the agent-fox-dev/webui-design-system template, copied into this repository: its design system, application frame and components, with its container target only. The template's Cloudflare target and Google sign-in are removed.
+
 The dashboard lists vehicles (VIN, type, fleet, online or offline, OS version, update state, simulated or real), shows a vehicle's full inventory beside its desired state, and lists vehicle types, fleets, releases, pending enrollments, pending approvals and entitlements. A change on a vehicle appears within 5 s of its report reaching the fleet service.
 
-From the dashboard the operator approves or denies enrollments and changes, assigns releases to fleets, sets vehicle overrides and a fleet's mode, sends "update now" (with or without force), and grants or revokes entitlements. Every action is also an `otactl` command, which prints the result and exits non-zero with the refusal's reason when the fleet service refuses. Neither the dashboard nor `otactl` asks the operator to log in.
+From the dashboard the operator approves or denies enrollments and changes, assigns releases to fleets, sets vehicle overrides and a fleet's mode, sends "update now" (with or without force), and grants or revokes entitlements. Every action is also an `otactl` command, which prints the result and exits non-zero with the refusal's reason when the fleet service refuses. `otactl` does not ask the operator to log in.
+
+Opening the dashboard without an OpenShift session redirects to the cluster's login through OpenShift's OAuth proxy; after login the operator lands on the vehicle list. Any user who can log in to the cluster may operate. When the cluster's OAuth server is unreachable, the proxy shows its error page and no dashboard page is served. The health probes reach `/healthz` directly, without a login.
+
+The dashboard ships as a container image, deployed with the same Kustomize manifests behind the OAuth proxy and a TLS route, with its liveness and readiness probes on `/healthz`.
 
 ### Simulated vehicles
 
@@ -195,27 +216,30 @@ In the cloud, a vehicle's certificate lets it send and receive only under its ow
 21. **Are the timings right?** Inventory every 60 s and offline after 180 s; reconcile within 10 s of a nudge and every 15 min; nudge time-to-live 300 s by default, 86400 s at most; app health within 120 s; OS post-boot check within 300 s; 3 boot attempts; 3 download attempts. Why: Fast enough for a live demo, slow enough not to flood the fleet service with 200 simulated vehicles.
 22. **How long does an operator approval hold?** Until the vehicle activates the change or its desired state changes; it does not expire on its own. Why: The vehicle decides when; the operator's release of the change should not run out while the vehicle is driving.
 23. **Does removing a feature wait for approval in safe mode?** Yes: stopping a running feature is disruptive, so its removal waits for both approvals; a feature that is only staged is removed at once. Why: Stopping a running app is disruptive like any restart.
-24. **How do operators log in to the dashboard and `otactl`?** No authentication: the dashboard and the operator API are open on the cluster. Why: A demo on a private cluster; login is a later PRD.
+24. **How do operators log in to the dashboard and `otactl`?** The dashboard sits behind OpenShift's OAuth proxy, so any cluster user logs in with the cluster's login; `otactl` and the operator API stay open on the cluster. Why: The design-system template brings its own sign-in; the cluster's login fits OpenShift without a Google project.
 25. **How long is a vehicle certificate valid, and is renewal in scope?** 365 days; renewal and revocation are out of scope. Why: Outlasts any demo; renewal adds nothing to the update story.
 26. **How many simulated vehicles must run at once?** Up to 200. Why: Enough for fleets to look like fleets, light enough for the cluster.
 27. **What is the operator CLI called?** `otactl`. Why: Short and says what it does.
+28. **Which UI framework does the dashboard use?** The agent-fox-dev/webui-design-system template, copied into the repository, container target only, its sign-in replaced by the OAuth proxy. Why: One look and feel shared with the other agent-fox web UIs.
+29. **How is the cloud side deployed on OpenShift?** Kustomize manifests in the repository, applied with `oc apply -k`; images built by the existing Tekton setup. Why: Plain manifests, no extra tooling beyond `oc`.
 
 ## Sequencing
 
-1. **ota_foundation**: The host and QM agents, the fleet service and `otactl`, with enrollment, inventory, the fleet model and reconcile; the boundary rules from the start.
+1. **ota_foundation**: The host and QM agents, the fleet service and `otactl`, with enrollment, inventory, the fleet model and reconcile, deployed on OpenShift; the boundary rules from the start.
 2. **qm_app_updates**: Image and config revisions, activation, health and rollback. After: ota_foundation.
 3. **os_image_updates**: Staging, activation, post-boot check and rollback on QEMU and the SK-AM69. After: ota_foundation.
 4. **safe_mode_approval**: The two modes, the vehicle-state service and operator approval. After: qm_app_updates, os_image_updates.
 5. **features_on_demand**: Entitlements, pre-staging, signal activation and removal. After: qm_app_updates, safe_mode_approval.
-6. **fleet_dashboard**: The web dashboard and the simulated fleet. After: features_on_demand.
+6. **fleet_dashboard**: The web dashboard, built from the webui-design-system template behind OpenShift's OAuth proxy, and the simulated fleet. After: features_on_demand.
 
 ## Dependencies
 
-- The OpenShift cluster that runs the Tekton pipelines: hosts the fleet service, the cloud Zenoh router (reachable from vehicles over TLS), the dashboard and the simulated vehicles.
+- The OpenShift cluster that runs the Tekton pipelines: hosts the fleet service with a persistent volume, the cloud Zenoh router (reachable from vehicles over TLS through a passthrough route), the dashboard behind the cluster's OAuth, and the simulated vehicles.
 - The registry `ghcr.io/rhadp-examples`: holds the OS and app images the releases name.
 - The image pipelines (`.tekton/pr-build-qm.yaml`, `.tekton/pr-build-noqm.yaml`, `.tekton/pr-build-number-station.yaml`): build the images releases name, and gain the `vehicle.type` label on the OS images.
 - Jumpstarter with the QEMU exporters, and a TI SK-AM69 exporter: run the real vehicles and the rollback tests.
 - AutoSD's bootc, QM (`qmc`) and podman: the OS update, rollback and nested-container behaviour rests on them. Boot counting with automatic fallback on AutoSD bootc, for QEMU and for U-Boot on the SK-AM69, is not yet confirmed and is the first risk to prove.
+- agent-fox-dev/webui-design-system: the template the dashboard is copied from; later changes to it are not picked up automatically.
 
 ## Verified External API
 
@@ -252,6 +276,24 @@ Status: **NOT FOUND**
 ### Podman quadlet `Notify=healthy` and health checks inside QM
 
 Assumed to work in QM's nested podman. Not checked.
+
+Status: **unverified**
+
+### webui-design-system (main, pushed 2026-11-28)
+
+Read from its `package.json`, `Dockerfile`, `README.md`, `AGENTS.md` and `docs/deployment.md`: Node.js >= 22, react ^19.3.1, vite ^8.3.6, tailwindcss ^4.3.5, hono ^4.13.17 with @hono/node-server ^1.19.0. The container runs `node dist/node/server/node.js` on port 8080 as user `node`, answers `GET /healthz` with `{"ok":true}`, and exits at start when `SESSION_SECRET` is unset; pages are protected unless listed in `PUBLIC_PAGES` (`src/server/pages.ts`). Whether it runs under an arbitrary user ID was not tried.
+
+Status: **verified**
+
+### OpenShift OAuth proxy
+
+Assumed: the cluster's `oauth-proxy` image in front of the dashboard, with a service-account OAuth client. Its image and version on this cluster not checked.
+
+Status: **unverified**
+
+### Zenoh over a passthrough route
+
+Assumed: a vehicle's Zenoh TLS connection, with its client certificate, passes through an OpenShift passthrough route by SNI. QUIC (UDP) cannot use routes. Not tried.
 
 Status: **unverified**
 

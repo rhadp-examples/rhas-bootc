@@ -6,7 +6,7 @@
   "title": "Update AutoSD vehicles over the air, from the OS image to the apps in QM",
   "status": "draft",
   "created_at": "2026-12-10T13:49:38Z",
-  "updated_at": "2026-12-10T14:18:00Z",
+  "updated_at": "2026-12-10T15:05:00Z",
   "source": "interactive",
   "profile": "full",
   "sections": [
@@ -55,6 +55,11 @@
           "id": "g-demo",
           "text": "The demo runs with at least two vehicle types, three fleets, two real AutoSD instances and 50 simulated vehicles at once.",
           "suggested": true
+        },
+        {
+          "id": "g-deploy",
+          "text": "`oc apply -k` on an empty OpenShift namespace brings up the whole cloud side (fleet service, Zenoh router, dashboard, simulated vehicles), and the dashboard opens after an OpenShift login.",
+          "suggested": true
         }
       ]
     },
@@ -90,7 +95,7 @@
         },
         {
           "id": "ng-operator-auth",
-          "text": "Authenticating operators. The dashboard and the fleet service's operator API are open to anyone who can reach them on the cluster; a later PRD adds login.",
+          "text": "Authenticating `otactl` and the fleet service's operator API: both are open to anyone who can reach them on the cluster. Only the dashboard asks for a login (OpenShift's); per-user roles and permissions are a later PRD.",
           "suggested": true
         },
         {
@@ -126,6 +131,11 @@
         {
           "id": "ng-safety-case",
           "text": "A functional-safety argument (freedom from interference, ASIL). The partition split is shown, not certified.",
+          "suggested": true
+        },
+        {
+          "id": "ng-cloudflare",
+          "text": "The design-system template's Cloudflare Workers target and its Google sign-in. The dashboard ships only as a container on OpenShift.",
           "suggested": true
         }
       ]
@@ -210,6 +220,17 @@
             {
               "to": "url",
               "target": "https://github.com/shetze/auto-apps"
+            }
+          ],
+          "suggested": true
+        },
+        {
+          "id": "bg-webui-template",
+          "text": "agent-fox-dev/webui-design-system is a template to copy, not a package to depend on: a design system (Tailwind CSS v4, shadcn/ui components, light and dark following the system), an application frame with tabs, sample pages, a Hono server on Node.js 22 that serves the site and an API, and Google sign-in. Its container listens on 8080, answers `GET /healthz`, keeps no state, and needs `PUBLIC_ORIGIN` behind a proxy that ends TLS.",
+          "refs": [
+            {
+              "to": "url",
+              "target": "https://github.com/agent-fox-dev/webui-design-system"
             }
           ],
           "suggested": true
@@ -462,11 +483,51 @@
           ]
         },
         {
+          "id": "cloud-deployment",
+          "title": "Deploying the cloud side on OpenShift",
+          "tag": "flow",
+          "text": "How the operator brings up and keeps the cloud side running.",
+          "suggested": true,
+          "items": [
+            {
+              "id": "deploy-apply",
+              "text": "The operator runs `oc apply -k` on the repository's Kustomize manifests (new) for a namespace. The fleet service and the Zenoh router start and report ready within 120 s; `otactl` reaches the fleet service's operator API through a route, and vehicles reach the Zenoh router through a passthrough route over TLS. Each later part of this PRD (dashboard, simulated vehicles) adds itself to the same manifests. The images are built by the repository's Tekton setup and pulled from `ghcr.io/rhadp-examples`.",
+              "suggested": true
+            },
+            {
+              "id": "deploy-persistence",
+              "text": "The fleet service's state (vehicle types, fleets, releases, vehicles, enrollments, entitlements, the last inventory of each vehicle, and the key that signs vehicle certificates) survives a restart or redeployment of its pod. Losing it would orphan every enrolled vehicle.",
+              "suggested": true
+            },
+            {
+              "id": "deploy-restricted",
+              "text": "Constraint: every cloud component runs under OpenShift's default `restricted-v2` security context: an arbitrary non-root user, no added capabilities, no host access.",
+              "suggested": true
+            },
+            {
+              "id": "deploy-failures",
+              "text": "Failures: an image that cannot be pulled leaves its pod in `ImagePullBackOff` and the rest running; a component that fails its readiness probe gets no traffic from its route; applying the manifests again changes only what differs and keeps the fleet service's state.",
+              "suggested": true
+            }
+          ]
+        },
+        {
           "id": "dashboard",
           "title": "Dashboard and operator CLI",
           "text": "Everything the operator does and sees, in a web dashboard on OpenShift and in `otactl` (new).",
           "suggested": true,
           "items": [
+            {
+              "id": "dashboard-ui",
+              "text": "Constraint: the dashboard is built from the agent-fox-dev/webui-design-system template, copied into this repository: its design system, application frame and components, with its container target only. The template's Cloudflare target and Google sign-in are removed.",
+              "refs": [
+                {
+                  "to": "url",
+                  "target": "https://github.com/agent-fox-dev/webui-design-system"
+                }
+              ],
+              "suggested": true
+            },
             {
               "id": "dashboard-views",
               "text": "The dashboard lists vehicles (VIN, type, fleet, online or offline, OS version, update state, simulated or real), shows a vehicle's full inventory beside its desired state, and lists vehicle types, fleets, releases, pending enrollments, pending approvals and entitlements. A change on a vehicle appears within 5 s of its report reaching the fleet service.",
@@ -474,7 +535,17 @@
             },
             {
               "id": "dashboard-actions",
-              "text": "From the dashboard the operator approves or denies enrollments and changes, assigns releases to fleets, sets vehicle overrides and a fleet's mode, sends \"update now\" (with or without force), and grants or revokes entitlements. Every action is also an `otactl` command, which prints the result and exits non-zero with the refusal's reason when the fleet service refuses. Neither the dashboard nor `otactl` asks the operator to log in.",
+              "text": "From the dashboard the operator approves or denies enrollments and changes, assigns releases to fleets, sets vehicle overrides and a fleet's mode, sends \"update now\" (with or without force), and grants or revokes entitlements. Every action is also an `otactl` command, which prints the result and exits non-zero with the refusal's reason when the fleet service refuses. `otactl` does not ask the operator to log in.",
+              "suggested": true
+            },
+            {
+              "id": "dashboard-login",
+              "text": "Opening the dashboard without an OpenShift session redirects to the cluster's login through OpenShift's OAuth proxy; after login the operator lands on the vehicle list. Any user who can log in to the cluster may operate. When the cluster's OAuth server is unreachable, the proxy shows its error page and no dashboard page is served. The health probes reach `/healthz` directly, without a login.",
+              "suggested": true
+            },
+            {
+              "id": "dashboard-deploy",
+              "text": "The dashboard ships as a container image, deployed with the same Kustomize manifests behind the OAuth proxy and a TLS route, with its liveness and readiness probes on `/healthz`.",
               "suggested": true
             }
           ]
@@ -720,10 +791,10 @@
         {
           "id": "d-dashboard-auth",
           "title": "How do operators log in to the dashboard and `otactl`?",
-          "text": "No authentication: the dashboard and the operator API are open on the cluster.",
+          "text": "The dashboard sits behind OpenShift's OAuth proxy, so any cluster user logs in with the cluster's login; `otactl` and the operator API stay open on the cluster.",
           "state": "settled",
           "by": "person",
-          "reason": "A demo on a private cluster; login is a later PRD."
+          "reason": "The design-system template brings its own sign-in; the cluster's login fits OpenShift without a Google project."
         },
         {
           "id": "d-cert-lifetime",
@@ -748,6 +819,22 @@
           "state": "settled",
           "by": "person",
           "reason": "Short and says what it does."
+        },
+        {
+          "id": "d-dashboard-ui",
+          "title": "Which UI framework does the dashboard use?",
+          "text": "The agent-fox-dev/webui-design-system template, copied into the repository, container target only, its sign-in replaced by the OAuth proxy.",
+          "state": "settled",
+          "by": "person",
+          "reason": "One look and feel shared with the other agent-fox web UIs."
+        },
+        {
+          "id": "d-deploy",
+          "title": "How is the cloud side deployed on OpenShift?",
+          "text": "Kustomize manifests in the repository, applied with `oc apply -k`; images built by the existing Tekton setup.",
+          "state": "settled",
+          "by": "person",
+          "reason": "Plain manifests, no extra tooling beyond `oc`."
         }
       ]
     },
@@ -759,13 +846,14 @@
         {
           "id": "ota-foundation",
           "title": "Agents, fleet service, enrollment, inventory and desired state",
-          "text": "The host and QM agents, the fleet service and `otactl`, with enrollment, inventory, the fleet model and reconcile; the boundary rules from the start.",
+          "text": "The host and QM agents, the fleet service and `otactl`, with enrollment, inventory, the fleet model and reconcile, deployed on OpenShift; the boundary rules from the start.",
           "covers": [
             "enrollment",
             "inventory",
             "fleet-model",
             "reconcile",
-            "partition-boundary"
+            "partition-boundary",
+            "cloud-deployment"
           ]
         },
         {
@@ -817,7 +905,7 @@
         {
           "id": "fleet-dashboard",
           "title": "Dashboard and simulated vehicles",
-          "text": "The web dashboard and the simulated fleet.",
+          "text": "The web dashboard, built from the webui-design-system template behind OpenShift's OAuth proxy, and the simulated fleet.",
           "covers": [
             "dashboard",
             "simulated-vehicles"
@@ -835,7 +923,7 @@
       "items": [
         {
           "id": "dep-openshift",
-          "text": "The OpenShift cluster that runs the Tekton pipelines: hosts the fleet service, the cloud Zenoh router (reachable from vehicles over TLS), the dashboard and the simulated vehicles.",
+          "text": "The OpenShift cluster that runs the Tekton pipelines: hosts the fleet service with a persistent volume, the cloud Zenoh router (reachable from vehicles over TLS through a passthrough route), the dashboard behind the cluster's OAuth, and the simulated vehicles.",
           "suggested": true
         },
         {
@@ -876,6 +964,17 @@
         {
           "id": "dep-autosd",
           "text": "AutoSD's bootc, QM (`qmc`) and podman: the OS update, rollback and nested-container behaviour rests on them. Boot counting with automatic fallback on AutoSD bootc, for QEMU and for U-Boot on the SK-AM69, is not yet confirmed and is the first risk to prove.",
+          "suggested": true
+        },
+        {
+          "id": "dep-webui-template",
+          "text": "agent-fox-dev/webui-design-system: the template the dashboard is copied from; later changes to it are not picked up automatically.",
+          "refs": [
+            {
+              "to": "url",
+              "target": "https://github.com/agent-fox-dev/webui-design-system"
+            }
+          ],
           "suggested": true
         }
       ]
@@ -945,6 +1044,33 @@
           "id": "api-quadlet-health",
           "title": "Podman quadlet `Notify=healthy` and health checks inside QM",
           "text": "Assumed to work in QM's nested podman. Not checked.",
+          "state": "unverified",
+          "suggested": true
+        },
+        {
+          "id": "api-webui-template",
+          "title": "webui-design-system (main, pushed 2026-11-28)",
+          "text": "Read from its `package.json`, `Dockerfile`, `README.md`, `AGENTS.md` and `docs/deployment.md`: Node.js >= 22, react ^19.3.1, vite ^8.3.6, tailwindcss ^4.3.5, hono ^4.13.17 with @hono/node-server ^1.19.0. The container runs `node dist/node/server/node.js` on port 8080 as user `node`, answers `GET /healthz` with `{\"ok\":true}`, and exits at start when `SESSION_SECRET` is unset; pages are protected unless listed in `PUBLIC_PAGES` (`src/server/pages.ts`). Whether it runs under an arbitrary user ID was not tried.",
+          "state": "verified",
+          "refs": [
+            {
+              "to": "url",
+              "target": "https://github.com/agent-fox-dev/webui-design-system"
+            }
+          ],
+          "suggested": true
+        },
+        {
+          "id": "api-oauth-proxy",
+          "title": "OpenShift OAuth proxy",
+          "text": "Assumed: the cluster's `oauth-proxy` image in front of the dashboard, with a service-account OAuth client. Its image and version on this cluster not checked.",
+          "state": "unverified",
+          "suggested": true
+        },
+        {
+          "id": "api-zenoh-route",
+          "title": "Zenoh over a passthrough route",
+          "text": "Assumed: a vehicle's Zenoh TLS connection, with its client certificate, passes through an OpenShift passthrough route by SNI. QUIC (UDP) cannot use routes. Not tried.",
           "state": "unverified",
           "suggested": true
         }
