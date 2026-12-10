@@ -1,0 +1,378 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "05",
+  "spec_name": "features_on_demand",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Granting features",
+      "rationale": "A feature is something a vehicle gets on top of its release, so somebody has to say which vehicle gets which.",
+      "system": "fleet service",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl fleet add-feature <fleet> <feature>` or `otactl vehicle add-feature <vin> <feature>` for a feature the vehicle type's release lists",
+          "action": "entitle every member of the fleet, or the one vehicle, to the feature and put it into their desired state as an app to run, or as an app to stage when the feature names an in-vehicle signal",
+          "contract": "exit code 0; `otactl vehicle show <vin>` lists the feature for each entitled vehicle once it has reported",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a release for the vehicle type that lists the features `park-assist` (no signal) and `trailer-assist` (signal `trailer=connected`)"
+            ],
+            "pseudocode": "new test in src/ota/fleet-service/tests/features.rs, a table over {feature without signal added to a fleet, feature with signal `trailer=connected` added to a fleet, feature added to one vehicle}: assert desired_state(v).features holds the feature with run == 'running', 'staged', 'running' for the members and is absent for vehicles outside; assert each affected online vehicle received a nudge"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl entitlement grant <vin> <feature> [--until <date>]`",
+          "action": "store the entitlement with its end date, keep it across a restart of the fleet service, and treat the vehicle as entitled to the feature until that date, or without end when none is given",
+          "contract": "exit code 0; `otactl entitlement list` shows the vehicle, the feature and the end date",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/fleet-service/tests/features.rs with a fake clock: grant(v, 'park-assist', until=T); assert entitled(v, 'park-assist') and that desired_state(v).features holds it; restart the service on the same data directory and assert the entitlement is still listed by `otactl entitlement list --json` with its date; grant without --until and assert no end date"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "a feature command names a feature the vehicle type's release does not list",
+          "action": "refuse the command and change nothing",
+          "contract": "non-zero exit code and `unknown-feature` on stderr; no entitlement is stored and no desired state changes",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/otactl/tests/cli.rs, a table over commands {`fleet add-feature f no-such-feature`, `entitlement grant <vin> no-such-feature`, `entitlement grant <vin> park-assist --until 2020-01-01`, `entitlement grant <vin> park-assist --until tomorrow-ish`, `entitlement grant no-such-vin park-assist`}: assert exit code != 0 and stderr 'unknown-feature', 'unknown-feature', 'invalid-date', 'invalid-date', 'unknown-vehicle'; assert `otactl entitlement list --json` is empty after each"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "`otactl entitlement grant` is given an `--until` date that cannot be read or lies in the past",
+          "action": "refuse the command and store nothing",
+          "contract": "non-zero exit code and `invalid-date` on stderr; no entitlement is stored",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl fleet set-prestage <fleet> <feature> on|off`",
+          "action": "mark the feature in the fleet as one to stage ahead, so that entitled members install it without starting it",
+          "contract": "exit code 0; with `on`, the desired state of every entitled member lists the feature as staged; with `off`, a signal-bound feature is listed only after the vehicle asked for it",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/features.rs: grant(v, 'trailer-assist') for a member of fleet f with prestage off; assert desired_state(v).features does not hold it; set_prestage(f, 'trailer-assist', on); assert it holds the feature with run == 'staged'; for a member without entitlement assert it is absent"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "ubiquitous",
+          "system": "QM agent",
+          "action": "for any change that installs or starts a feature, report it as not disruptive",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "new test in src/ota/ota-qm-agent/tests/features.rs, a table over feature changes {install and start, install as staged, start a staged feature, stop a running feature, remove a running feature, remove a staged feature}: assert change.disruptive is false, false, false, true, true, false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Staging a feature ahead",
+      "rationale": "A feature that must start without a connection has to be on the vehicle before it is needed.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "the desired state lists a feature as staged that is not installed",
+          "action": "pull the feature's image by digest, install its unit and config without starting it, and report the feature `Staged`",
+          "contract": "the inventory lists the feature `Staged`; its app is installed and not running",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/features.rs with shims: reconcile a desired state listing `trailer-assist` as staged; assert the `podman` shim recorded a pull by digest; assert the unit and config exist; assert the `systemctl` shim recorded no start; assert report.features holds {name:'trailer-assist', state:'Staged'}"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "unwanted",
+          "condition": "a feature's image cannot be pulled",
+          "action": "report the feature `Failed` with reason `pull-failed` after 3 attempts and install nothing",
+          "contract": "the inventory lists the feature `Failed`, reason `pull-failed`; no unit of it exists",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/features.rs with a `podman` shim whose pull fails: reconcile a desired state listing a feature; assert 3 pull attempts; assert report.features holds the feature with state 'Failed' and reason 'pull-failed'; assert no unit was written"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Starting and stopping on in-vehicle signals",
+      "rationale": "A trailer does not wait for a connection.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "an in-vehicle signal a staged feature names turns on",
+          "action": "start the feature within 10 s, with or without a connection to the fleet service, and report it `Active` when next connected",
+          "contract": "the feature's app is running within 10 s of the signal; the inventory lists it `Active` at the next report",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/features.rs with a vehicle-state stub and no fleet-service connection: with `trailer-assist` staged, publish trailer=connected; assert the `systemctl` shim recorded a start of the feature's unit within 10 s; connect the fleet-service stub; assert the first report holds the feature 'Active' and signals.trailer == 'connected'"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "event_driven",
+          "condition": "an in-vehicle signal turns on that a feature of the vehicle's release names, and the feature is not installed",
+          "action": "ask the fleet service for the feature",
+          "contract": "the fleet service receives one request for the feature; once the desired state lists it, the feature is installed and started as any app",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/features.rs: with `trailer-assist` not installed and a connected fleet-service stub, publish trailer=connected; assert the stub received one feature request naming the vehicle's VIN and 'trailer-assist'; when the stub then serves a desired state listing the feature, assert it is installed and started"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "event_driven",
+          "condition": "the fleet service receives a feature request from a vehicle that is entitled to the feature",
+          "system": "fleet service",
+          "action": "add the feature to the vehicle's desired state and send the vehicle a nudge",
+          "contract": "the request is answered `granted` and the vehicle's desired state lists the feature",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/features.rs: grant(v, 'trailer-assist') with prestage off; feature_request(v, 'trailer-assist'); assert the answer is 'granted'; assert desired_state(v).features holds it and v received a nudge"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "unwanted",
+          "condition": "the fleet service receives a feature request from a vehicle that is not entitled to the feature",
+          "system": "fleet service",
+          "action": "refuse the request and leave the vehicle's desired state unchanged",
+          "contract": "the request is answered `not-entitled`; the inventory lists the feature `NotEntitled`; nothing is installed",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/fleet-service/tests/features.rs: feature_request(v, 'trailer-assist') with no entitlement; assert the answer is 'not-entitled' and desired_state(v) is unchanged; in src/ota/ota-qm-agent/tests/features.rs: on that answer assert report.features holds {name:'trailer-assist', state:'NotEntitled'} and nothing was pulled"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "event_driven",
+          "condition": "the in-vehicle signal of an active feature turns off",
+          "action": "stop the feature and keep it installed, reported `Staged`",
+          "contract": "the feature's app is stopped within 10 s and the inventory lists it `Staged`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/features.rs: with `trailer-assist` Active, publish trailer=disconnected; assert the `systemctl` shim recorded a stop of its unit; assert unit, config and image are still there; assert report.features holds it 'Staged'"
+          }
+        },
+        {
+          "id": "REQ-3.6",
+          "pattern": "unwanted",
+          "condition": "a signal turns on for a feature that is not installed while the fleet service cannot be reached",
+          "action": "show the feature `Unavailable` with reason `offline` and ask the fleet service once connected, when the signal is still on",
+          "contract": "the feature is `Unavailable`, reason `offline`; the request is sent on reconnect only when the signal is still on",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/features.rs with no fleet-service connection: with `trailer-assist` not installed publish trailer=connected; assert the local feature state is 'Unavailable' with reason 'offline'; connect the stub and assert one feature request; with the signal turned off before connecting assert no request"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Removing a feature",
+      "rationale": "An entitlement that ended must not leave a paid feature behind.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "a vehicle's entitlement to a feature ends by its date, by `otactl entitlement revoke <vin> <feature>`, or by the operator removing the feature from the fleet or the vehicle, and nothing else entitles the vehicle",
+          "system": "fleet service",
+          "action": "take the feature out of the vehicle's desired state and send the vehicle a nudge",
+          "contract": "within 60 s the vehicle's desired state no longer lists the feature",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/fleet-service/tests/features.rs with a fake clock, a table over {entitlement whose --until passes, `otactl entitlement revoke`, `otactl fleet remove-feature`, `otactl vehicle remove-feature`}: assert desired_state(v).features no longer holds the feature within 60 s of the cause and that v received a nudge; when the vehicle is still entitled another way (fleet and own entitlement) assert the feature stays"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "event_driven",
+          "condition": "an installed feature is no longer in the desired state and its removal needs no approval",
+          "action": "stop the feature and delete its unit, config, images and data within that reconcile",
+          "contract": "nothing of the feature is left in QM and the inventory no longer lists it",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/features.rs, a table over {feature Active in automatic mode, feature Staged in automatic mode, feature Staged in safe mode with no approval}: reconcile a desired state without the feature; assert the `systemctl` shim recorded a stop where it ran, the unit, config and revisions are gone and the `podman` shim recorded the removal of its images and volume; assert the next report does not list the feature"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "state_driven",
+          "condition": "the vehicle's mode is `safe`",
+          "action": "hold the removal of a running feature in `AwaitingApproval` until the operator and the vehicle-state service have both approved it",
+          "contract": "the feature keeps running and the inventory shows its removal `AwaitingApproval`; it is removed within 10 s of the second approval",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/features.rs with the gate of package 04: with mode safe and `trailer-assist` Active, reconcile a desired state without it; assert a change of kind 'feature-removal' is 'AwaitingApproval' and the feature still runs; deliver both approvals; assert it is stopped and deleted within 10 s"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "A feature that does not start",
+      "rationale": "A feature has no baked image to fall back to.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "unwanted",
+          "condition": "a feature's revision is not running and healthy within 120 s of its start and no earlier revision of it is healthy either",
+          "action": "stop the feature and report it `Failed` with reason `health-check-failed`",
+          "contract": "the feature's app is stopped; the inventory lists it `Failed`, reason `health-check-failed`; it is not started again until the desired state changes",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/features.rs with a fake clock, a table over {first revision fails its 120 s window, second revision and then the first fail}: assert the feature's unit is stopped, no baked image was looked for, and report.features holds it 'Failed' with reason 'health-check-failed'; reconcile again with the same desired state and assert no new start"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-6",
+      "title": "The trailer feature on the bootc-qm image",
+      "rationale": "The demo's feature is the one a trailer brings.",
+      "system": "vehicle",
+      "criteria": [
+        {
+          "id": "REQ-6.1",
+          "pattern": "optional",
+          "condition": "the vehicle runs the image built from `manifests/bootc-qm.tmpl.yml` and is entitled to `trailer-assist`, which is staged",
+          "action": "start the staged `trailer-assist` feature within 10 s of `vehicle-state set trailer=connected` while the vehicle has no connection to the fleet service, and stop it again on `trailer=disconnected`",
+          "contract": "the feature's container runs within 10 s of the signal with the network link down, and is stopped within 10 s of the signal turning off",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a QEMU exporter lease",
+              "the fleet service is reachable from the instance",
+              "the feature's image is in the registry"
+            ],
+            "pseudocode": "new Jumpstarter test in tests/ota_fod_test.py, following tests/boot_test.py: boot and enroll; `otactl entitlement grant <vin> trailer-assist` and `otactl fleet set-prestage <fleet> trailer-assist on`; wait until the inventory lists it 'Staged'; take the instance's network link down on the console; run `vehicle-state set trailer=connected`; assert within 10 s that `podman ps` inside QM (through nsenter) lists the feature's container; run `vehicle-state set trailer=disconnected`; assert within 10 s it is no longer listed; bring the link up and assert the inventory lists it 'Staged' with signals.trailer == 'disconnected'"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A trailer is connected and its staged feature starts without the cloud",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "grants the vehicle the entitlement and marks the feature to stage ahead in the fleet"
+        },
+        {
+          "actor": "fleet service",
+          "action": "lists the feature as staged in the vehicle's desired state and sends a nudge"
+        },
+        {
+          "actor": "QM agent",
+          "action": "pulls and installs the feature without starting it and reports it Staged"
+        },
+        {
+          "actor": "vehicle-state service",
+          "action": "publishes trailer connected after `vehicle-state set trailer=connected`, while the cloud is unreachable"
+        },
+        {
+          "actor": "QM agent",
+          "action": "starts the feature"
+        },
+        {
+          "actor": "QM agent",
+          "action": "reports the feature Active once the cloud is reachable again"
+        },
+        {
+          "actor": "operator",
+          "action": "sees the feature Active with `otactl vehicle show`"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "vehicle-state service",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "the vehicle-state service runs beside the host agent",
+          "an enrolled vehicle whose release lists `trailer-assist` with signal `trailer=connected`",
+          "the harness can stop and start the Zenoh router to cut the cloud connection"
+        ],
+        "end_state": [
+          "while the router is stopped, the `systemctl` shim recorded the start of the feature's unit within 10 s of the signal",
+          "after the router is back, `otactl vehicle show <vin> --json` lists the feature `Active` and signals.trailer == `connected`"
+        ],
+        "pseudocode": "new test in src/ota/ota-e2e/tests/features.rs: `otactl entitlement grant` and `otactl fleet set-prestage ... on`; poll until features['trailer-assist'].state == 'Staged'; stop the router; `vehicle-state set trailer=connected`; assert the start within 10 s; start the router; poll for at most 60 s; assert state == 'Active'"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "An entitlement ends and the feature leaves the vehicle",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "revokes the entitlement with `otactl entitlement revoke`"
+        },
+        {
+          "actor": "fleet service",
+          "action": "takes the feature out of the vehicle's desired state and sends a nudge"
+        },
+        {
+          "actor": "QM agent",
+          "action": "stops the feature and deletes its unit, config, image and data"
+        },
+        {
+          "actor": "QM agent",
+          "action": "reports an inventory without the feature"
+        },
+        {
+          "actor": "operator",
+          "action": "no longer sees the feature with `otactl vehicle show`"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "vehicle-state service",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "a vehicle in automatic mode with `trailer-assist` installed"
+        ],
+        "end_state": [
+          "`otactl vehicle show <vin> --json` lists no feature `trailer-assist`",
+          "the `podman` shim recorded the removal of the feature's image"
+        ],
+        "pseudocode": "in src/ota/ota-e2e/tests/features.rs after the first test: `otactl entitlement revoke <vin> trailer-assist`; poll for at most 120 s; assert 'trailer-assist' not in features and the shim's removal record"
+      }
+    }
+  ]
+}

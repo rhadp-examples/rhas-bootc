@@ -1,0 +1,143 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "06",
+  "spec_name": "fleet_dashboard",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "make ota-test",
+    "linter": "make ota-lint",
+    "evidence_tests": "scripts/ota-evidence.sh {tests}"
+  },
+  "dependencies": [
+    {
+      "spec": "01",
+      "reason": "uses the fleet service's operator API, otactl, the Kustomize manifests and the end-to-end harness"
+    },
+    {
+      "spec": "04",
+      "reason": "shows and decides pending approvals and modes, and runs the activation gate in simulated vehicles"
+    },
+    {
+      "spec": "05",
+      "reason": "lists, grants and revokes entitlements"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Copy the design-system template and show the fleet",
+      "criteria": [
+        "REQ-1",
+        "REQ-3.2",
+        "REQ-3.3"
+      ],
+      "steps": [
+        "Copy agent-fox-dev/webui-design-system (its `main` as pushed on 2026-11-28) into `src/fleet-dashboard/` and rename it as its AGENTS.md says; keep the design system, the application frame and the components",
+        "Remove the Cloudflare Workers target (`wrangler.jsonc`, `src/server/worker.ts`, the Workers build) and the sign-in (`src/server/auth/`, `pages/SignIn.tsx`, the session settings): every page is served without a session and the server starts without `SESSION_SECRET`",
+        "Extend the Makefile targets `ota-test` and `ota-lint` with the dashboard's `npm test` and its lint and type check, and `scripts/ota-evidence.sh` with identifiers `npm:<file>::<test name>`",
+        "Add the behaviours of this task as failing tests in `src/server/app.test.ts`, `src/server/fleet.test.ts` and `src/web/pages/pages.test.tsx`, adding a DOM test environment to the dashboard's dev dependencies",
+        "In the dashboard's server read the fleet service's address from a setting and pass data requests on to its operator API, answering 502 with `fleet-service-unavailable` when it cannot be reached",
+        "Replace the sample pages with the vehicle list, the vehicle page (inventory beside desired state, differences marked) and the pages for vehicle types, fleets, releases, enrollments, approvals and entitlements, each with its empty text",
+        "Refresh the open page's data so a reported change shows within 5 s, and on failure keep the last data, marked stale, under a `Fleet service unavailable` alert",
+        "Have the fleet service mark a vehicle as simulated from its enrollment request and return the mark in its vehicle list"
+      ],
+      "touches": [
+        "src/fleet-dashboard",
+        "src/fleet-dashboard/src/server/app.test.ts",
+        "src/fleet-dashboard/src/server/fleet.test.ts",
+        "src/fleet-dashboard/src/web/pages/pages.test.tsx",
+        "Makefile",
+        "scripts/ota-evidence.sh",
+        "src/ota/fleet-service"
+      ],
+      "done_when": [
+        "`make ota-test` and `make ota-lint` pass with the dashboard's tests and lint included"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Act on the fleet from the dashboard",
+      "criteria": [
+        "REQ-2"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `src/server/fleet.test.ts` and `src/web/pages/pages.test.tsx`",
+        "Add one endpoint per operator action to the dashboard's server, each making the operator API call `otactl` makes for it: approve and deny an enrollment, approve and deny a change, assign a release, set and clear an override, set a fleet's mode, update now with and without force, grant and revoke an entitlement",
+        "Pass a refusal's status and reason on unchanged",
+        "Add the controls to the pages: buttons and forms from the design system's components, with the template's confirmation dialog before a denial, a revocation and a forced update",
+        "After an action show the new state from the fleet service; on a refusal show its reason in an alert and leave the data as it was",
+        "Show the per-vehicle result of `Update now` (`Acknowledged`, `Expired`) and the changes that still wait (`AwaitingApproval`)"
+      ],
+      "touches": [
+        "src/fleet-dashboard/src/server",
+        "src/fleet-dashboard/src/server/fleet.test.ts",
+        "src/fleet-dashboard/src/web/pages",
+        "src/fleet-dashboard/src/web/pages/pages.test.tsx"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Simulate vehicles and their faults",
+      "criteria": [
+        "REQ-5",
+        "REQ-6"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-sim/tests/sim.rs`, `otactl/tests/cli.rs` and `ota-e2e/tests/simulated_fleet.rs`",
+        "Create the crate `ota-sim`: one process that runs `--count` vehicles (1 to 200), each the QM agent's reconcile, appliers and gate from the library of `ota-qm-agent`, against an in-memory host and QM in place of the host agent, `podman` and `systemctl`",
+        "Give each vehicle the VIN `<prefix>-<number>` from 0001, the vehicle type and labels given, its own key and certificate, and an enrollment request marked simulated",
+        "Play an OS update as the states of a real one with `--os-update-seconds` (default 20) in place of the reboot; the simulated vehicle state approves unless `--parked false` is given",
+        "Add `--fault download|health|boot[:<share>]`: choose the faulted vehicles by VIN so a rerun picks the same ones, and report each fault with the state and reason a real vehicle reports",
+        "Refuse `invalid-count`, `invalid-fault` and `missing-vin-prefix` before opening any connection",
+        "Add `otactl enrollment approve --prefix <vin prefix> [--label k=v ...]`",
+        "Show with 200 simulated vehicles that all stay `Online` and reach `Updated` within 300 s of an app release, and add the two flows of this package to the end-to-end tests, starting the dashboard's built server as a process"
+      ],
+      "touches": [
+        "src/ota/ota-sim",
+        "src/ota/ota-sim/tests/sim.rs",
+        "src/ota/ota-qm-agent",
+        "src/ota/otactl",
+        "src/ota/otactl/tests/cli.rs",
+        "src/ota/ota-e2e",
+        "src/ota/ota-e2e/tests/simulated_fleet.rs",
+        "src/ota/Cargo.toml"
+      ],
+      "depends_on": [
+        1
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Deploy the dashboard and the simulated fleet behind OpenShift's login",
+      "criteria": [
+        "REQ-3.1",
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `tests/ota_dashboard_test.py` and `tests/ota_deploy_test.py`",
+        "Build the dashboard's image from the template's Dockerfile and the `ota-sim` image, each running as an arbitrary non-root user, with pipelines in `.tekton/` following `.tekton/pr-build-number-station.yaml`",
+        "Add the dashboard to `deploy/ota`: its container with liveness and readiness probes on `/healthz` and the fleet service's in-cluster address, OpenShift's OAuth proxy in the same pod with a service account as OAuth client, and a TLS route to the proxy; set `PUBLIC_ORIGIN` only if the server still needs it once sign-in is removed",
+        "Let any user who can log in to the cluster through the proxy; first confirm which `oauth-proxy` image the cluster provides, which the PRD marks unverified",
+        "Add `ota-sim` to `deploy/ota` as one deployment with count 50, type `bootc-noqm`, a VIN prefix and labels set in the manifests",
+        "Describe in `docs/ota.md` how to open the dashboard, how to change the simulated fleet's size and faults, and how to approve its enrollment by prefix"
+      ],
+      "touches": [
+        "deploy/ota",
+        "src/fleet-dashboard/Dockerfile",
+        "src/ota/ota-sim/Containerfile",
+        ".tekton/pr-build-fleet-dashboard.yaml",
+        ".tekton/pr-build-ota-sim.yaml",
+        "tests/ota_dashboard_test.py",
+        "tests/ota_deploy_test.py",
+        "docs/ota.md"
+      ],
+      "depends_on": [
+        1,
+        3
+      ],
+      "done_when": [
+        "`tests/ota_dashboard_test.py` and `tests/ota_deploy_test.py` pass against the cluster, or are reported as not run for want of a cluster login"
+      ]
+    }
+  ]
+}

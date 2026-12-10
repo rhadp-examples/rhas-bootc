@@ -1,0 +1,132 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "05",
+  "spec_name": "features_on_demand",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "make ota-test",
+    "linter": "make ota-lint",
+    "spec_tests": "cargo test --manifest-path src/ota/Cargo.toml -p ota-qm-agent -p fleet-service -p ota-e2e",
+    "evidence_tests": "scripts/ota-evidence.sh {tests}"
+  },
+  "dependencies": [
+    {
+      "spec": "01",
+      "reason": "uses the fleet service and its store, otactl, and the QM agent's reconcile and inventory"
+    },
+    {
+      "spec": "02",
+      "reason": "installs, verifies and removes features with the app applier"
+    },
+    {
+      "spec": "04",
+      "reason": "reads the trailer signal from the vehicle-state service and holds a running feature's removal with the activation gate"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Grant features and entitlements in the fleet service",
+      "criteria": [
+        "REQ-1.1",
+        "REQ-1.2",
+        "REQ-1.3",
+        "REQ-1.4",
+        "REQ-1.5",
+        "REQ-3.3",
+        "REQ-3.4",
+        "REQ-4.1"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `fleet-service/tests/features.rs` and `otactl/tests/cli.rs`",
+        "Let a release list features: apps of class feature-on-demand, each with its image digest, config, and optionally the in-vehicle signal it follows",
+        "Store entitlements per vehicle and feature with an optional end date in the fleet service's store, and features added to a fleet or a vehicle by the operator; a vehicle is entitled when either holds",
+        "Put an entitled feature into the vehicle's desired state: to run when it names no signal; to stage when it names a signal and the fleet marks it to stage ahead; otherwise only after the vehicle asked for it",
+        "Answer a vehicle's feature request with `granted`, adding the feature to its desired state, or `not-entitled`",
+        "Look for ended entitlements at least every 60 s and take the feature out of the desired state when nothing else entitles the vehicle; send a nudge on every change",
+        "Add `otactl entitlement grant|revoke|list`, `otactl fleet add-feature|remove-feature|set-prestage` and `otactl vehicle add-feature|remove-feature`, refusing `unknown-feature`, `invalid-date` and `unknown-vehicle`"
+      ],
+      "touches": [
+        "src/ota/fleet-service",
+        "src/ota/fleet-service/tests/features.rs",
+        "src/ota/otactl",
+        "src/ota/otactl/tests/cli.rs",
+        "src/ota/ota-proto"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Install, stage and remove features on the vehicle",
+      "criteria": [
+        "REQ-1.6",
+        "REQ-2",
+        "REQ-4.2",
+        "REQ-4.3",
+        "REQ-5"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-qm-agent/tests/features.rs`",
+        "Handle a feature of the desired state with the app applier of package 02: pull by digest, install unit and config, and start it or leave it `Staged` as the desired state says",
+        "Report features in the inventory with their state: `Staged`, `Active`, `Failed`, `NotEntitled`, `Unavailable`",
+        "Mark installing and starting a feature as not disruptive, and stopping or removing a running one as disruptive",
+        "Remove a feature that left the desired state: stop it and delete unit, config, revisions, images and volumes; through the activation gate of package 04 a running feature's removal waits for both approvals in safe mode, a staged one's does not",
+        "When a feature's revision fails its health window and no earlier revision is healthy, stop it and report `Failed` with `health-check-failed`, without looking for a baked image"
+      ],
+      "touches": [
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/features.rs",
+        "src/ota/ota-proto"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Start and stop features on in-vehicle signals",
+      "criteria": [
+        "REQ-3.1",
+        "REQ-3.2",
+        "REQ-3.5",
+        "REQ-3.6"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-qm-agent/tests/features.rs` and `ota-e2e/tests/features.rs`",
+        "Subscribe the QM agent to the vehicle-state service's state and report the signals in the inventory",
+        "When a signal a staged feature names turns on, start the feature within 10 s from what is on the vehicle, with no call to the fleet service; report it `Active` at the next report",
+        "When the signal turns off, stop the feature and report it `Staged`",
+        "When a signal turns on for a feature of the release that is not installed, send the fleet service one feature request; show `NotEntitled` on refusal; while the fleet service cannot be reached show `Unavailable` with `offline` and send the request on reconnect if the signal is still on",
+        "Add the two flows of this package to the end-to-end harness, which stops and starts the router to cut the cloud connection"
+      ],
+      "touches": [
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/features.rs",
+        "src/ota/ota-e2e",
+        "src/ota/ota-e2e/tests/features.rs"
+      ],
+      "depends_on": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Show the trailer feature on the bootc-qm image",
+      "criteria": [
+        "REQ-6"
+      ],
+      "steps": [
+        "Add the behaviour of this task as a failing Jumpstarter test in `tests/ota_fod_test.py`",
+        "Publish the demo feature `trailer-assist`: the number-station image under its own name with a config of its own, built and pushed by the existing number-station pipeline",
+        "Add `trailer-assist` with signal `trailer=connected` to the sample release of the `bootc-qm` vehicle type",
+        "Describe in `docs/ota.md` how to grant, stage ahead, trigger and revoke the feature"
+      ],
+      "touches": [
+        "deploy/ota/samples",
+        ".tekton/pr-build-number-station.yaml",
+        "tests/ota_fod_test.py",
+        "docs/ota.md"
+      ],
+      "done_when": [
+        "`tests/ota_fod_test.py` passes on a QEMU lease, or is reported as not run for want of a lease"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,193 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "01",
+  "spec_name": "ota_foundation",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "make ota-test",
+    "linter": "make ota-lint",
+    "spec_tests": "cargo test --manifest-path src/ota/Cargo.toml --workspace",
+    "evidence_tests": "scripts/ota-evidence.sh {tests}"
+  },
+  "dependencies": [],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Create the OTA workspace, the fleet service's store and the fleet model",
+      "criteria": [
+        "REQ-3",
+        "REQ-6.2",
+        "REQ-6.5"
+      ],
+      "steps": [
+        "Create the Cargo workspace `src/ota/` with the crates `ota-proto`, `fleet-service` and `otactl`, pinning up-rust 0.9, up-transport-zenoh 0.9.1 and zenoh 1.10; confirm the signatures in `external_apis` that are not verified before using them",
+        "Add the Makefile targets `ota-test` (every test of the workspace) and `ota-lint` (formatting check and clippy with warnings as errors), and `scripts/ota-evidence.sh`, which runs the tests named in its arguments (`cargo:<crate>::<test>` and `pytest:<file>::<test>`) and prints one JSON line `{\"test\": ..., \"status\": ...}` per test",
+        "Add the behaviours of this task as failing tests in `fleet-service/tests/model.rs` and `store.rs`",
+        "Give the fleet service a state store on a data directory that survives a restart, including the authority key it creates on first start",
+        "Serve the operator API over HTTP with JSON, with `GET /healthz` and `GET /readyz`; while the store cannot be opened answer 503 with `store-unavailable` on `/readyz` and on every operator request",
+        "Add vehicle types, immutable releases and fleets with their refusals: `type-exists`, `release-exists`, `not-pinned`, `unknown-vehicle-type`, `type-mismatch`",
+        "Compute fleet membership from type and label selector, with `fleet-conflict` and `type-mismatch` as conditions shown on the vehicle and the fleet",
+        "Add the `otactl` commands `type create|list`, `release create|show`, `fleet create|show|set-release`, each exiting non-zero with the refusal's reason on stderr"
+      ],
+      "touches": [
+        "src/ota/Cargo.toml",
+        "src/ota/ota-proto",
+        "src/ota/fleet-service",
+        "src/ota/fleet-service/tests/model.rs",
+        "src/ota/fleet-service/tests/store.rs",
+        "src/ota/otactl",
+        "Makefile",
+        "scripts/ota-evidence.sh"
+      ],
+      "done_when": [
+        "`make ota-test` and `make ota-lint` exist and pass"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Enroll vehicles",
+      "criteria": [
+        "REQ-1",
+        "REQ-5.1"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `fleet-service/tests/enrollment.rs`, `ota-qm-agent/tests/enrollment.rs`, `ota-host-agent/tests/operations.rs` and `otactl/tests/cli.rs`",
+        "Create the crate `ota-host-agent`: it listens on a unix socket only, as a uProtocol service over Zenoh, and answers `status` with the machine id, the architecture and the booted, staged and rollback images from `bootc status --json`; every other operation is answered `unsupported-operation` without running anything",
+        "Create the crate `ota-qm-agent` with two separate Zenoh sessions, one to the host agent's socket and one to the cloud router, and no code path that forwards between them",
+        "On start without a certificate, have the QM agent generate a key pair and send an enrollment request with the VIN, the `vehicle.type` label and the architecture, using the shared bootstrap certificate for the cloud session",
+        "In the fleet service, keep pending requests, refuse `vin-in-use`, and on approval issue a 365-day certificate with the VIN as common name, record the vehicle with its labels and deliver the certificate",
+        "Handle denial: the request becomes `Rejected`, the agent logs the reason and waits 3600 s before asking again",
+        "Retry an unreachable fleet service with a delay doubling from 5 s to at most 300 s",
+        "Add `otactl enrollment list|approve|deny` and `otactl vehicle list`"
+      ],
+      "touches": [
+        "src/ota/ota-host-agent",
+        "src/ota/ota-host-agent/tests/operations.rs",
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/enrollment.rs",
+        "src/ota/fleet-service",
+        "src/ota/fleet-service/tests/enrollment.rs",
+        "src/ota/otactl",
+        "src/ota/otactl/tests/cli.rs",
+        "src/ota/ota-proto"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Report inventory",
+      "criteria": [
+        "REQ-2",
+        "REQ-5.2"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-qm-agent/tests/inventory.rs`, `fleet-service/tests/inventory.rs`, `otactl/tests/cli.rs` and `ota-e2e/tests/boundary.rs`",
+        "Build the inventory report in the QM agent: the OS and QM part from the host agent's `status`, the apps from `podman` and `systemctl` inside QM, and the remaining parts (mode, changes, approvals, features, signals) present and empty until later packages fill them",
+        "Mark the OS and QM part `Unknown` with `host-agent-unreachable` when the host agent does not answer within 5 s",
+        "Send a report on every change and at least every 60 s",
+        "In the fleet service keep each vehicle's last report and its time, and show the vehicle `Offline` from 180 s without one",
+        "Add `otactl vehicle show <vin> [--json]`, refusing an unknown VIN with `unknown-vehicle`",
+        "Create the crate `ota-e2e` with a harness that starts the fleet service, a Zenoh router, the QM agent and the host agent as processes with `bootc`, `podman` and `systemctl` shims, and show that a request sent from the cloud side to the host agent's address never arrives"
+      ],
+      "touches": [
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/inventory.rs",
+        "src/ota/fleet-service",
+        "src/ota/fleet-service/tests/inventory.rs",
+        "src/ota/otactl",
+        "src/ota/otactl/tests/cli.rs",
+        "src/ota/ota-e2e",
+        "src/ota/ota-e2e/tests/boundary.rs"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Resolve desired state and nudge vehicles",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `fleet-service/tests/desired.rs` and `reconcile.rs`, `ota-qm-agent/tests/reconcile.rs` and `otactl/tests/cli.rs`",
+        "Resolve a vehicle's desired state from its override, its fleet's release or its type's default, replacing `{{ .labels.<name> }}` in config files; on a missing label keep the previous desired state and set `render-error`",
+        "Send a nudge to each online vehicle whose desired state changed, and to no other",
+        "Serve the desired state to the vehicle that asks for its own",
+        "In the QM agent reconcile on a nudge, on reconnect and every 900 s: fetch, compare with the inventory, and record each difference as a `Pending` change handed to the applier registered for its kind; with no applier registered the change stays `Pending`",
+        "Report an unparsable desired state as a `Failed` change with `invalid-desired-state`",
+        "Add `otactl vehicle update` and `otactl fleet update` with `--now`, `--ttl` (1 to 86400 s, default 300) and `--force`, printing `Acknowledged` or `Expired` per vehicle and refusing `invalid-ttl`, `unknown-vehicle` and `unknown-fleet`",
+        "Add `otactl vehicle set-override|clear-override` and `otactl type set-default`",
+        "Extend `ota-e2e/tests/foundation.rs` with the two flows of this package"
+      ],
+      "touches": [
+        "src/ota/fleet-service",
+        "src/ota/fleet-service/tests/desired.rs",
+        "src/ota/fleet-service/tests/reconcile.rs",
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/reconcile.rs",
+        "src/ota/otactl",
+        "src/ota/otactl/tests/cli.rs",
+        "src/ota/ota-e2e/tests/foundation.rs"
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Deploy the cloud side on OpenShift",
+      "criteria": [
+        "REQ-5.3",
+        "REQ-6.1",
+        "REQ-6.3",
+        "REQ-6.4"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-e2e/tests/boundary.rs` and `tests/ota_deploy_test.py`",
+        "Add a Containerfile that builds the fleet service into an image that runs as an arbitrary non-root user",
+        "Write the Kustomize manifests in `deploy/ota`: the fleet service with a persistent volume claim for its data directory, a route for its operator API and probes on `/healthz` and `/readyz`; the Zenoh router with a passthrough route for TLS; nothing that needs more than `restricted-v2`",
+        "Configure the router to require client certificates of the fleet service's authority and to allow each certificate only the addresses under its own common name, with the bootstrap certificate allowed only the enrollment address; the same configuration file is used by the test",
+        "Add a pipeline in `.tekton/` that builds and pushes the fleet service image to `ghcr.io/rhadp-examples`, following `.tekton/pr-build-number-station.yaml`",
+        "Add the Makefile target `ota-target-test`, which runs the pytest files under `tests/` that need a cluster or a Jumpstarter lease",
+        "Describe the deployment in `docs/ota.md`: the command, the routes, and how a vehicle is pointed at the router"
+      ],
+      "touches": [
+        "deploy/ota",
+        "src/ota/fleet-service/Containerfile",
+        "src/ota/ota-e2e/tests/boundary.rs",
+        "tests/ota_deploy_test.py",
+        ".tekton/pr-build-fleet-service.yaml",
+        "Makefile",
+        "docs/ota.md"
+      ],
+      "done_when": [
+        "`tests/ota_deploy_test.py` passes against the cluster, or is reported as not run for want of a cluster login"
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Ship the agents in the bootc-qm image",
+      "criteria": [
+        "REQ-5.4"
+      ],
+      "steps": [
+        "Add the behaviour of this task as a failing Jumpstarter test in `tests/ota_enroll_test.py`",
+        "Build the host agent and the QM agent for aarch64 and add them to `manifests/bootc-qm.tmpl.yml`: the host agent and its systemd unit on the host, the QM agent and its unit in QM's root filesystem",
+        "Share a socket directory under `/run/ipc` into QM through a file in `/etc/qmc.conf.d`, owned by the host, as shetze/auto-apps does",
+        "Add the agents' configuration to the image: the router's address, the bootstrap certificate and the authority certificate",
+        "Label the OS image `vehicle.type=bootc-qm` in the build, and `vehicle.type=bootc-noqm` for `manifests/bootc-noqm.tmpl.yml`",
+        "Update the README's QM section and `docs/ota.md` with how to see the agents on a running instance"
+      ],
+      "touches": [
+        "manifests/bootc-qm.tmpl.yml",
+        "manifests/bootc-noqm.tmpl.yml",
+        ".tekton/pr-build-qm.yaml",
+        ".tekton/pr-build-noqm.yaml",
+        "tests/ota_enroll_test.py",
+        "README.md",
+        "docs/ota.md"
+      ],
+      "depends_on": [
+        2,
+        3
+      ],
+      "done_when": [
+        "`tests/ota_enroll_test.py` passes on a QEMU lease, or is reported as not run for want of a lease"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "04",
+  "spec_name": "safe_mode_approval",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "make ota-test",
+    "linter": "make ota-lint",
+    "spec_tests": "cargo test --manifest-path src/ota/Cargo.toml -p ota-qm-agent -p fleet-service -p vehicle-state -p ota-e2e",
+    "evidence_tests": "scripts/ota-evidence.sh {tests}"
+  },
+  "dependencies": [
+    {
+      "spec": "01",
+      "reason": "uses the fleet service, otactl, the QM agent's reconcile and the force flag of a nudge"
+    },
+    {
+      "spec": "02",
+      "reason": "registers the activation gate with the app applier and reads each change's disruptive mark"
+    },
+    {
+      "spec": "03",
+      "reason": "registers the activation gate with the OS applier and extends the host agent's activate operation"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Set update modes and hold disruptive changes",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `fleet-service/tests/approvals.rs`, `ota-qm-agent/tests/gate.rs` and `otactl/tests/cli.rs`",
+        "Store a mode on each fleet and an optional override on each vehicle; resolve a vehicle's mode as override, else fleet, else `automatic`; put it into the desired state and send a nudge when it changes",
+        "Add `otactl fleet set-mode` and `otactl vehicle set-mode`, refusing other values with `invalid-mode`",
+        "Register an activation gate with the app applier of package 02 and the OS applier of package 03",
+        "In automatic mode the gate lets every change through; in safe mode it lets non-disruptive changes through and holds disruptive ones in `AwaitingApproval`",
+        "Report the mode and the pending approvals, each with its change id, kind and reason, in the inventory"
+      ],
+      "touches": [
+        "src/ota/fleet-service",
+        "src/ota/fleet-service/tests/approvals.rs",
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/gate.rs",
+        "src/ota/otactl",
+        "src/ota/otactl/tests/cli.rs",
+        "src/ota/ota-proto"
+      ],
+      "takes_handoffs": [
+        "02:H-1",
+        "03:H-1"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Add the vehicle-state service",
+      "criteria": [
+        "REQ-3"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `vehicle-state/tests/state.rs` and `ota-qm-agent/tests/gate.rs`",
+        "Create the crate `vehicle-state`: one binary that is the service, a uProtocol service over Zenoh on the host's socket directory, and the command `vehicle-state set|get`",
+        "Hold parked, ignition, battery and trailer; start from parked=false, ignition=on, battery=100, trailer=disconnected; keep the state across a restart; refuse unknown keys, values out of range and an empty `set` with `invalid-state`",
+        "Publish the state on every change and answer approval requests: yes when parked, ignition off and battery above 50, otherwise the first failing condition in the order parked, ignition, battery",
+        "In the QM agent's gate ask the service for every held change and show `vehicle-state:<condition>` as the reason while it says no, and `vehicle-state-unavailable` when it does not answer within 5 s"
+      ],
+      "touches": [
+        "src/ota/vehicle-state",
+        "src/ota/vehicle-state/tests/state.rs",
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/gate.rs",
+        "src/ota/Cargo.toml"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Approve as operator and activate on both approvals",
+      "criteria": [
+        "REQ-2",
+        "REQ-4.1",
+        "REQ-4.2",
+        "REQ-4.3",
+        "REQ-4.4"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `fleet-service/tests/approvals.rs`, `ota-qm-agent/tests/gate.rs`, `ota-host-agent/tests/os_update.rs`, `otactl/tests/cli.rs` and `ota-e2e/tests/safe_mode.rs`",
+        "In the fleet service record an operator approval or denial per vehicle and change, deliver it to the vehicle now and on every reconnect, keep it without expiry, and drop it when the change leaves the vehicle's desired state",
+        "Add `otactl approval list|approve|deny`, refusing `unknown-change` and `unknown-vehicle`",
+        "In the gate activate a held change within 10 s once both the operator's and the vehicle-state service's approval hold, in either order; a denial shows the change `Denied` and keeps it staged",
+        "Subscribe to the vehicle-state service's state and ask again for every held change when it changes",
+        "Mark the `activate` request for an OS image in safe mode as needing vehicle-state approval; have the host agent ask the vehicle-state service itself before it reboots and refuse with the service's reason",
+        "Take the force flag of a nudge: it changes nothing about disruptive changes, and `otactl vehicle update|fleet update --now --force` prints each change that still waits as `AwaitingApproval`",
+        "Start the vehicle-state service in the end-to-end harness and add the two flows of this package"
+      ],
+      "touches": [
+        "src/ota/fleet-service",
+        "src/ota/fleet-service/tests/approvals.rs",
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/gate.rs",
+        "src/ota/ota-host-agent",
+        "src/ota/ota-host-agent/tests/os_update.rs",
+        "src/ota/otactl",
+        "src/ota/otactl/tests/cli.rs",
+        "src/ota/ota-e2e",
+        "src/ota/ota-e2e/tests/safe_mode.rs"
+      ],
+      "takes_handoffs": [
+        "01:H-3"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Ship the vehicle-state service in the bootc-qm image",
+      "criteria": [
+        "REQ-4.5"
+      ],
+      "steps": [
+        "Add the behaviour of this task as a failing Jumpstarter test in `tests/ota_safe_mode_test.py`",
+        "Add the `vehicle-state` binary and its systemd unit to the host part of `manifests/bootc-qm.tmpl.yml`, on the socket directory shared with QM",
+        "Describe in `docs/ota.md` the two modes, the two approvals and the `vehicle-state` command"
+      ],
+      "touches": [
+        "manifests/bootc-qm.tmpl.yml",
+        "tests/ota_safe_mode_test.py",
+        "docs/ota.md"
+      ],
+      "done_when": [
+        "`tests/ota_safe_mode_test.py` passes on a QEMU lease, or is reported as not run for want of a lease"
+      ]
+    }
+  ]
+}

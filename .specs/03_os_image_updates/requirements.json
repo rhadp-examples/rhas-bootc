@@ -1,0 +1,330 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "03",
+  "spec_name": "os_image_updates",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Staging an OS image",
+      "rationale": "Downloading must never disturb the image the vehicle is running.",
+      "system": "host agent",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "the desired state's OS image digest differs from the booted one and is not already staged",
+          "system": "QM agent",
+          "action": "ask the host agent to stage that image, and report the OS change with the state the host agent gives",
+          "contract": "the host agent receives one `stage` request naming the image by digest; the inventory shows the OS change with the host agent's state",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "new test in src/ota/ota-qm-agent/tests/os.rs with a host-agent stub: reconcile a desired state whose OS digest differs from the stub's booted digest; assert the stub received one `stage` request with exactly the desired reference; assert the report's OS change follows the stub's states 'Downloading' then 'ReadyToActivate'; with an equal digest assert no request"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "the host agent receives a `stage` request for an image named by digest whose `vehicle.type` label equals the booted image's",
+          "action": "download and stage the image with bootc without applying it, and report `ReadyToActivate`",
+          "contract": "`bootc status` shows the image as staged and the booted image unchanged; the change is `ReadyToActivate`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/ota-host-agent/tests/os_update.rs with `bootc` and `skopeo` shims: send `stage` for `<repo>@sha256:<d2>` whose `vehicle.type` label equals the booted image's; assert the `bootc` shim recorded a switch to exactly that reference without an apply or reboot flag; assert status then shows staged == d2 and booted unchanged; assert the answer's state is 'ReadyToActivate'"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "the image named by a `stage` request carries another `vehicle.type` label than the booted image, or none",
+          "action": "refuse the request and stage nothing",
+          "contract": "the requester receives `type-mismatch`; nothing is downloaded or staged; the inventory shows the OS change `Failed` with that reason",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-host-agent/tests/os_update.rs, a table over `stage` requests {image whose `vehicle.type` label is 'bootc-noqm' on a 'bootc-qm' vehicle, image with no `vehicle.type` label, image named `<repo>:latest`}: assert the answers 'type-mismatch', 'type-mismatch', 'not-pinned'; assert the `bootc` shim recorded no switch after each"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "a `stage` request names the image by tag instead of by digest",
+          "action": "refuse the request and stage nothing",
+          "contract": "the requester receives `not-pinned`; nothing is downloaded or staged",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "the image of a `stage` request cannot be downloaded",
+          "action": "try the download 3 times with a growing delay, then report the change `Failed` with reason `pull-failed`, leaving the booted image and any image staged before untouched",
+          "contract": "after 3 attempts the inventory shows the OS change `Failed`, reason `pull-failed`; `bootc status` is as before the request",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-host-agent/tests/os_update.rs with a fake clock and a `bootc` shim whose switch fails: send `stage`; assert exactly 3 switch attempts; assert the answer's state is 'Failed' with reason 'pull-failed'; assert status shows booted and staged as before; with a shim that fails twice then succeeds assert 'ReadyToActivate'"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Activating and verifying after the reboot",
+      "rationale": "A new OS image counts as installed only once the vehicle works on it.",
+      "system": "host agent",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "the host agent receives an `activate` request naming the staged image's digest",
+          "action": "record that this image is being activated, report `Activating`, and reboot the host",
+          "contract": "the change is reported `Activating` and the host reboots into the staged image",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-host-agent/tests/os_update.rs with a `systemctl` shim: stage d2; send `activate` for d2; assert the answer's state is 'Activating'; assert the agent's state directory records d2 as awaiting verification; assert the `systemctl` shim recorded one reboot"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "the host has booted the activated image and, within 300 s of the host agent's start, QM is running, the QM agent is connected to the host agent, and every platform-bound app is healthy",
+          "action": "report the change `Updated` and keep the previous image as the rollback image",
+          "contract": "the inventory shows the OS change `Updated`, the booted image is the activated one and the rollback image is the previous one",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-host-agent/tests/os_update.rs with a fake clock: start the agent with a state directory that awaits verification of d2 and a `bootc` shim whose booted image is d2; let the QM agent stub connect and the shims report `qm.service` active and every platform-bound app healthy at 60 s; assert the state is 'Verifying' before and 'Updated' after; assert status shows rollback == the earlier booted digest; assert no rollback or reboot was recorded"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "unwanted",
+          "condition": "an `activate` request names a digest that is not the staged image's, or nothing is staged",
+          "action": "refuse the request and not reboot",
+          "contract": "the requester receives `not-staged`; the host does not reboot",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-host-agent/tests/os_update.rs, a table over `activate` requests {nothing staged, digest other than the staged one}: assert the answer 'not-staged'; assert the `systemctl` shim recorded no reboot"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Rolling back",
+      "rationale": "A vehicle that is worse after an update must find its own way back, without QM and without the cloud.",
+      "system": "host agent",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "unwanted",
+          "condition": "300 s after the host agent's start on an activated image, QM is not running, the QM agent is not connected, or a platform-bound app is not healthy",
+          "action": "roll back to the previous image with bootc, reboot, and report the change `RolledBack` with reason `health-check-failed` and the checks that failed",
+          "contract": "the host boots the previous image; the inventory shows `RolledBack`, reason `health-check-failed`, and the failed checks (`qm-running`, `qm-agent-connected`, `app-healthy:<name>`)",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-host-agent/tests/os_update.rs with a fake clock, a table over the failing checks {QM not running, QM agent never connects, one platform-bound app unhealthy}: start the agent awaiting verification of d2 with booted == d2; advance 300 s; assert the `bootc` shim recorded one rollback and the `systemctl` shim one reboot; restart the agent with booted == d1; assert status reports the OS change 'RolledBack', reason 'health-check-failed', failed_checks naming the check; at 299 s assert no rollback yet; assert no call to the QM agent or the network was needed"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "unwanted",
+          "condition": "the host agent starts while awaiting verification of an activated image and finds the previous image booted",
+          "action": "report the change `RolledBack` with reason `boot-failed`",
+          "contract": "the inventory shows `RolledBack`, reason `boot-failed`, with the digest that failed to boot",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-host-agent/tests/os_update.rs: start the agent with a state directory that awaits verification of d2 and a `bootc` shim whose booted image is d1; assert status reports the OS change 'RolledBack' with reason 'boot-failed' and failed digest d2; assert no rollback or reboot was recorded"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "state_driven",
+          "condition": "the desired state still names an OS image digest that was rolled back",
+          "system": "QM agent",
+          "action": "not ask for that digest to be staged again",
+          "contract": "no `stage` request is sent for that digest until the desired state names another",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/os.rs: the host-agent stub reports d2 as 'RolledBack'; reconcile three times with a desired state naming d2; assert no `stage` request was sent; change the desired state to d3 and assert one `stage` request for d3"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "event_driven",
+          "condition": "the host agent receives a `rollback` request and a rollback image exists",
+          "action": "roll back to the rollback image with bootc, reboot, and report `RolledBack` with reason `requested`",
+          "contract": "the host boots the rollback image and the inventory shows `RolledBack`, reason `requested`",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-host-agent/tests/os_update.rs: with a rollback image present send `rollback`; assert the `bootc` shim recorded one rollback and the `systemctl` shim one reboot; with no rollback image assert the answer 'no-rollback-image' and no rollback or reboot"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "unwanted",
+          "condition": "the host agent receives a `rollback` request and no rollback image exists",
+          "action": "refuse the request and change nothing",
+          "contract": "the requester receives `no-rollback-image`; the host does not reboot",
+          "check": {
+            "same_as": "REQ-3.4"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "OS update and rollback on real targets",
+      "rationale": "The claim is about vehicles, so it has to hold on an image that really reboots.",
+      "system": "vehicle",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "optional",
+          "condition": "the vehicle runs the `bootc-qm` image on QEMU through Jumpstarter or on the TI SK-AM69",
+          "action": "reboot into a newly released OS image and end with the OS change `Updated`",
+          "contract": "within 900 s of the assignment the vehicle has booted the new image and the inventory shows `Updated`, with the old image as rollback image",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "an exporter lease for the target",
+              "two builds of the `bootc-qm` image with different digests in the registry",
+              "the fleet service is reachable from the instance"
+            ],
+            "pseudocode": "new Jumpstarter test in tests/ota_os_update_test.py, following tests/boot_test.py, parametrised over the exporter selectors {QEMU, TI SK-AM69}: boot and enroll; create and assign a release with the digest of a second build of the image; wait at most 900 s; assert `otactl vehicle show <vin> --json` shows os.booted.digest == the new digest, os.rollback.digest == the old one and the OS change 'Updated'"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "optional",
+          "condition": "the vehicle runs the `bootc-qm` image on QEMU through Jumpstarter or on the TI SK-AM69",
+          "action": "return to the previous OS image with no operator action when the new image fails to boot 3 times or fails the post-boot check",
+          "contract": "the vehicle boots the previous image again by itself and the inventory shows `RolledBack` with `boot-failed` or `health-check-failed`",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "an exporter lease for the target",
+              "the two faulty builds of the `bootc-qm` image in the registry",
+              "boot counting with fallback after 3 failed boots is configured in the image for the target's bootloader"
+            ],
+            "pseudocode": "in tests/ota_os_update_test.py, parametrised over the same selectors and over the faulty builds {an image whose QM does not start, an image that does not reach its boot-complete target}: assign a release with the faulty digest; wait at most 1500 s without touching the console; assert os.booted.digest == the previous digest and the OS change 'RolledBack' with reason 'health-check-failed' for the first and 'boot-failed' for the second"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "An operator releases a new OS image and the vehicle reboots into it",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "creates a release with a new OS image digest and assigns it to the fleet"
+        },
+        {
+          "actor": "fleet service",
+          "action": "sends the vehicle a nudge"
+        },
+        {
+          "actor": "QM agent",
+          "action": "fetches the desired state and asks the host agent to stage the image"
+        },
+        {
+          "actor": "host agent",
+          "action": "checks pinning and vehicle type, stages the image and reports ReadyToActivate"
+        },
+        {
+          "actor": "QM agent",
+          "action": "asks the host agent to activate"
+        },
+        {
+          "actor": "host agent",
+          "action": "reboots, verifies QM, the QM agent and the platform-bound apps, and reports Updated"
+        },
+        {
+          "actor": "operator",
+          "action": "sees the new booted image with `otactl vehicle show`"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "the `systemctl` shim's reboot makes the harness restart both agents with the `bootc` shim's staged image as booted",
+          "an enrolled vehicle in a fleet"
+        ],
+        "end_state": [
+          "`otactl vehicle show <vin> --json` shows os.booted.digest equal to the released digest, the old digest as rollback image and the OS change `Updated`"
+        ],
+        "pseudocode": "new test in src/ota/ota-e2e/tests/os_updates.rs: `otactl release create` with OS digest d2; `otactl fleet set-release`; poll for at most 120 s; assert os.booted.digest == d2, os.rollback.digest == d1 and the OS change state == 'Updated'"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "An OS image that leaves QM down is rolled back",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "assigns a release whose OS image does not bring QM up"
+        },
+        {
+          "actor": "QM agent",
+          "action": "asks the host agent to stage and activate it"
+        },
+        {
+          "actor": "host agent",
+          "action": "reboots into the image and finds QM not running when its check window ends"
+        },
+        {
+          "actor": "host agent",
+          "action": "rolls back, reboots and reports RolledBack with the failed check"
+        },
+        {
+          "actor": "QM agent",
+          "action": "passes the report on and does not ask for the image again"
+        },
+        {
+          "actor": "operator",
+          "action": "reads the reason with `otactl vehicle show`"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "the harness does not start the QM agent while the `bootc` shim's booted image is the faulty digest",
+          "the host agent's check window is shortened to 5 s by its test configuration"
+        ],
+        "end_state": [
+          "`otactl vehicle show <vin> --json` shows os.booted.digest equal to the previous digest and the OS change `RolledBack` with reason `health-check-failed` and failed check `qm-agent-connected`",
+          "the host agent received no second `stage` request for the faulty digest"
+        ],
+        "pseudocode": "in src/ota/ota-e2e/tests/os_updates.rs after the first test: assign a release with OS digest d3 marked faulty in the harness; poll for at most 120 s; assert os.booted.digest == d2 and the change == {state:'RolledBack', reason:'health-check-failed'}"
+      }
+    }
+  ],
+  "handoffs": [
+    {
+      "id": "H-1",
+      "what": "the activation gate for the OS: before it asks the host agent to activate a staged image, the QM agent asks the registered gate, and the host agent asks its own registered check before it reboots; with none registered the image is activated as soon as it is staged",
+      "to": "04",
+      "criteria": [
+        "REQ-2.1"
+      ]
+    }
+  ]
+}

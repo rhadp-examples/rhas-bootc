@@ -1,0 +1,111 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "02",
+  "spec_name": "qm_app_updates",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "make ota-test",
+    "linter": "make ota-lint",
+    "spec_tests": "cargo test --manifest-path src/ota/Cargo.toml -p ota-qm-agent -p ota-e2e",
+    "evidence_tests": "scripts/ota-evidence.sh {tests}"
+  },
+  "dependencies": [
+    {
+      "spec": "01",
+      "reason": "uses the QM agent, its reconcile and app applier hook, the fleet service, otactl and the end-to-end harness"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Stage app revisions",
+      "criteria": [
+        "REQ-1",
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-qm-agent/tests/apps.rs`",
+        "Register an app applier with the reconcile of package 01, so that every app difference handed over as `Pending` is taken on",
+        "Name a revision from the image digest and the config files' digests, independent of the files' order",
+        "Keep revisions in a directory of the QM agent's state under QM's `/var`, one directory per revision, and stage a new one without touching the running one",
+        "Pull an independent app's image by digest with `podman` inside QM, 3 attempts with a growing delay, then `Failed` with `pull-failed`",
+        "For a platform-bound app use the image the OS image bakes and pull nothing",
+        "Hold a revision whose minimum OS version is above the booted version in `Blocked` with `os-too-old`, comparing versions numerically part by part, and take it up when the booted version reaches it",
+        "Report each change's state (`Downloading`, `ReadyToActivate`, `Blocked`, `Failed`) and reason in the inventory",
+        "Keep the running and the previous revision and delete older ones, removing an image only when no kept revision uses it"
+      ],
+      "touches": [
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/apps.rs",
+        "src/ota/ota-proto"
+      ],
+      "takes_handoffs": [
+        "01:H-1"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Activate revisions, verify their health and roll back",
+      "criteria": [
+        "REQ-2",
+        "REQ-3"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-qm-agent/tests/apps.rs` and `ota-e2e/tests/app_updates.rs`",
+        "Point each app's quadlet at its current revision through a drop-in the agent writes, and mount the revision's config over the path the app reads",
+        "Activate by kind: an image change or mode `restart` switches the revision and restarts the unit; `reload` writes the files in place and reloads the unit; `none` writes the files only",
+        "Mark every change disruptive or not and report it",
+        "Before activating, ask the registered activation gate; with none registered activate at once",
+        "After activation wait up to 120 s (configurable for tests) for the unit to be active and, where the container defines a health check, healthy; then report `Updated`",
+        "On a failed window switch back to the previous revision and report `RolledBack` with `health-check-failed` and the failed revision",
+        "When the previous revision fails its window too, switch to the baked image and config, or stop an app the OS image does not bake, and report `Failed`",
+        "Remember rolled-back and failed revisions and do not try them again while the desired state names them"
+      ],
+      "touches": [
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/apps.rs",
+        "src/ota/ota-e2e/tests/app_updates.rs"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Remove apps that left the desired state",
+      "criteria": [
+        "REQ-5"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-qm-agent/tests/apps.rs`",
+        "When an installed independent app is absent from the desired state, stop its unit and delete the unit, its drop-in, its revisions, its images and its volumes",
+        "Never remove or stop a platform-bound app for being absent, and record no change for it",
+        "Show that a removed app is gone from the next inventory report"
+      ],
+      "touches": [
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/apps.rs"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Update number-station on the bootc-qm image",
+      "criteria": [
+        "REQ-6"
+      ],
+      "steps": [
+        "Add the behaviour of this task as a failing Jumpstarter test in `tests/ota_app_update_test.py`",
+        "Declare number-station in the image as a platform-bound app the QM agent manages: its quadlet mounts the current revision's `number-station.toml` over `/etc/number-station/number-station.toml`, falling back to the file in the image when the agent has written none",
+        "Add a sample release file for the `bootc-qm` vehicle type with number-station's config and activation mode `restart`",
+        "Describe in `docs/ota.md` how to release a config change and watch it arrive"
+      ],
+      "touches": [
+        "src/number-station/number-station.container",
+        "manifests/bootc-qm.tmpl.yml",
+        "tests/ota_app_update_test.py",
+        "docs/ota.md",
+        "deploy/ota/samples"
+      ],
+      "done_when": [
+        "`tests/ota_app_update_test.py` passes on a QEMU lease, or is reported as not run for want of a lease"
+      ]
+    }
+  ]
+}

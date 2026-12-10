@@ -1,0 +1,369 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "02",
+  "spec_name": "qm_app_updates",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "App revisions",
+      "rationale": "Image and config that depend on each other must switch, and roll back, together.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "ubiquitous",
+          "action": "for any app, name its revision from its image digest and the digests of its config files, so that equal image and config give the same revision and a change to either gives another",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "new test in src/ota/ota-qm-agent/tests/apps.rs, a table over pairs of (image digest, config files) {equal, other image, one config byte changed, config file added, config files in another order}: assert revision(a) == revision(b) for the first and the last, and != for the others"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "the desired state names an independent app with a revision other than the running one",
+          "action": "pull the image by digest into QM's storage, place the revision's config files beside the running revision's without touching them, and move the change to `ReadyToActivate`",
+          "contract": "the image is pulled by digest; the change is reported `Downloading` and then `ReadyToActivate`; the running revision is untouched",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs with `podman` and `systemctl` shims: reconcile a desired state whose independent app has a new image digest; assert the `podman` shim recorded a pull of exactly `<repository>@<digest>`; assert the running revision's files are byte-identical to before; assert the change's state is 'ReadyToActivate'"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "event_driven",
+          "condition": "the desired state changes a config file of a platform-bound app",
+          "action": "make a new revision from the image baked into the OS image and the new config files, pulling nothing",
+          "contract": "no image is pulled; the change reaches `ReadyToActivate` with the baked image and the new config",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: reconcile a desired state that changes one config file of a platform-bound app; assert the `podman` shim recorded no pull; assert the staged revision's image is the baked one and its config is the new one"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "ubiquitous",
+          "action": "for any app, keep the running revision and the one before it and delete older revisions with their config files and images",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: activate revisions r1, r2, r3 of an independent app in turn; assert the revisions kept are {r2, r3}; assert the `podman` shim recorded the removal of r1's image and of no other; when r1 and r3 share an image assert it is not removed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Activation",
+      "rationale": "How a revision takes effect decides whether the vehicle is interrupted.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "a staged revision changes the app's image, or changes its config with activation mode `restart`",
+          "action": "switch the app to the staged revision and restart its unit",
+          "contract": "the app's unit is restarted once and runs the staged revision; the change is reported `Activating`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: activate a staged revision with a new image; assert the `systemctl` shim recorded one restart of the app's unit and that the unit's image is now the new digest; a table adds a config change with activation mode `restart` and asserts one restart and the new config in the mounted path"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "a staged revision changes only the app's config and its activation mode is `reload`",
+          "action": "write the config files in place and tell the running app to reload, without restarting it",
+          "contract": "the app's unit receives one reload and no restart; the files the app reads hold the new content",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: activate a config-only revision with mode `reload`; assert the files at the path the container mounts hold the new content; assert the `systemctl` shim recorded one reload of the unit and no restart or stop"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "event_driven",
+          "condition": "a staged revision changes only the app's config and its activation mode is `none`",
+          "action": "write the config files in place and do nothing to the running app",
+          "contract": "the files the app reads hold the new content; the app's unit is not touched",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: activate a config-only revision with mode `none`; assert the files hold the new content; assert the `systemctl` shim recorded no call"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "ubiquitous",
+          "action": "for any change, report it as disruptive when it changes an image or has activation mode `restart`, and as not disruptive when it changes only config with mode `reload` or `none`",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs, a table over changes {image, image and config, config restart, config reload, config none}: assert change.disruptive is true, true, true, false, false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Health and rollback",
+      "rationale": "An update that breaks an app must undo itself.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "an activated app is running, and healthy where it defines a health check, within 120 s of activation",
+          "action": "report the change `Updated` and the new revision in the inventory",
+          "contract": "the change is `Updated`; `otactl vehicle show` shows the app at the new revision",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs with a fake clock: activate a revision; the `systemctl` shim reports the unit active and the `podman` shim reports health 'healthy' after 30 s; assert the change is 'Verifying' before and 'Updated' after; assert the report's app revision is the new one; with an app that defines no health check assert 'Updated' once the unit is active"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "unwanted",
+          "condition": "an activated app is not running and healthy 120 s after activation",
+          "action": "return the app to the previous revision and report the change `RolledBack` with reason `health-check-failed` and the failed revision",
+          "contract": "the app runs the previous revision; the inventory shows `RolledBack`, reason `health-check-failed`, and the failed revision",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs with a fake clock: activate r2 over r1; the shims report r2's unit failed; advance 120 s; assert the app's unit runs r1's image and config; assert the change is 'RolledBack' with reason 'health-check-failed' and failed_revision == r2; at 119 s assert no rollback has started"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "unwanted",
+          "condition": "the previous revision, after a rollback to it, is not running and healthy within 120 s either",
+          "action": "return the app to the image and config baked into the OS image, or stop it when the OS image bakes none, and report the app `Failed`",
+          "contract": "the app runs its baked image and config, or is stopped when it has none; the inventory shows the app `Failed`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs with a fake clock, a table over {app with a baked image, independent app the OS image does not bake}: r2 and then r1 fail their health window; assert the first app runs the baked image and config and the second is stopped; assert both are reported 'Failed' with reason 'health-check-failed'"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "state_driven",
+          "condition": "the desired state still names a revision that was rolled back or failed",
+          "action": "leave that revision alone: neither pull, stage nor activate it again",
+          "contract": "no further attempt is made until the desired state names another revision",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: after r2 was rolled back, reconcile three more times with the same desired state; assert the shims recorded no pull and no restart; change the desired state to r3 and assert it is staged"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Download failures and ordering",
+      "rationale": "A vehicle on a bad link or an old OS must stay as it is and say why.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "unwanted",
+          "condition": "an app image cannot be pulled",
+          "action": "try the pull 3 times with a growing delay, then report the change `Failed` with reason `pull-failed`, leaving the running revision untouched",
+          "contract": "after 3 attempts the inventory shows `Failed`, reason `pull-failed`; the app keeps running its revision",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs with a fake clock, a table over `podman` shim failures {registry unreachable, digest not found}: reconcile; assert exactly 3 pulls were attempted; assert the change is 'Failed' with reason 'pull-failed'; assert the running revision and its unit are unchanged; with a shim that fails twice and then succeeds assert 'ReadyToActivate'"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "unwanted",
+          "condition": "a revision's minimum OS version is higher than the booted OS image's version",
+          "action": "hold the change in `Blocked` with reason `os-too-old` and pull nothing",
+          "contract": "the inventory shows `Blocked`, reason `os-too-old`; nothing is pulled or changed; a booted version equal to the minimum is not blocked",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs, a table over (minimum OS version, booted version) {(1.2.0, 1.1.9), (1.2.0, 1.2.0), (1.2.0, 1.10.0), (none, any)}: assert the change is 'Blocked' with 'os-too-old' for the first and proceeds for the others; for the first assert the `podman` shim recorded no pull"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "event_driven",
+          "condition": "the booted OS image's version reaches the minimum a blocked revision needs",
+          "action": "take up the blocked change as a new revision to stage",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: hold a change 'Blocked'; change the host-agent stub's booted version to the minimum; reconcile; assert the change reaches 'ReadyToActivate'"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "ubiquitous",
+          "action": "for any desired state that holds an OS change and an app change that is not blocked, apply the app change without waiting for the OS change",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: reconcile a desired state with a new OS digest and a new app revision with no minimum OS version, with no OS applier answering; assert the app change reaches 'Updated' while the OS change is still 'Pending'"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "Removing apps",
+      "rationale": "What the operator takes out of a release must leave the vehicle.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "an independent app that is installed is no longer in the desired state",
+          "action": "stop the app and delete its unit, its config, its images and its data",
+          "contract": "the app is stopped and nothing of it is left in QM; it is no longer in the inventory",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: run an independent app with two kept revisions and a data volume; reconcile a desired state without it; assert the `systemctl` shim recorded a stop, the unit file and both revisions are gone, the `podman` shim recorded the removal of both images and of the volume; assert the next report does not list the app"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "unwanted",
+          "condition": "a platform-bound app is not in the desired state",
+          "action": "leave the app running as the OS image defines it and record no change",
+          "contract": "the app keeps running; no change appears in the inventory",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/apps.rs: reconcile a desired state that lists no app at all on a vehicle with one platform-bound app; assert the shims recorded no stop and no removal; assert no change is recorded and the report still lists the app"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-6",
+      "title": "Updating number-station on the bootc-qm image",
+      "rationale": "The demo's first visible update is a new config for the app the image already runs.",
+      "system": "vehicle",
+      "criteria": [
+        {
+          "id": "REQ-6.1",
+          "pattern": "optional",
+          "condition": "the vehicle runs the image built from `manifests/bootc-qm.tmpl.yml`",
+          "action": "apply a new `number-station.toml` from a release to the running number-station app with activation mode `restart`, without rebooting",
+          "contract": "within 180 s of the assignment the app runs with the new config, the inventory shows `Updated`, and the host's boot id is the same as before",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a QEMU exporter lease",
+              "the fleet service is reachable from the instance"
+            ],
+            "pseudocode": "new Jumpstarter test in tests/ota_app_update_test.py, following tests/boot_test.py: boot and enroll the instance; note the host's boot id; create and assign a release whose number-station config sets number_ratio = 0.9; within 180 s assert `otactl vehicle show <vin> --json` shows the number-station change 'Updated'; assert the config file inside the running container (through nsenter and `podman exec`) holds 'number_ratio = 0.9'; assert the boot id is unchanged"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "An operator releases a new app image and the vehicle runs it",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "creates a release with a new image digest for an independent app and assigns it to the fleet"
+        },
+        {
+          "actor": "fleet service",
+          "action": "sends the vehicle a nudge"
+        },
+        {
+          "actor": "QM agent",
+          "action": "fetches the desired state, pulls the image and stages the revision"
+        },
+        {
+          "actor": "QM agent",
+          "action": "restarts the app on the new revision and watches its health"
+        },
+        {
+          "actor": "QM agent",
+          "action": "reports the change Updated"
+        },
+        {
+          "actor": "operator",
+          "action": "sees the app at the new revision with `otactl vehicle show`"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "an enrolled vehicle in a fleet, running an independent app at revision r1"
+        ],
+        "end_state": [
+          "`otactl vehicle show <vin> --json` shows the app at the new revision with the change `Updated`",
+          "the `podman` shim recorded one pull by digest and the `systemctl` shim one restart of the app's unit"
+        ],
+        "pseudocode": "new test in src/ota/ota-e2e/tests/app_updates.rs: `otactl release create` with digest d2; `otactl fleet set-release`; poll `otactl vehicle show <vin> --json` for at most 60 s; assert apps[name].image_digest == d2 and the change state == 'Updated'"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "A revision that does not come up is rolled back",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "assigns a release whose app revision does not start"
+        },
+        {
+          "actor": "QM agent",
+          "action": "stages and activates the revision"
+        },
+        {
+          "actor": "QM agent",
+          "action": "finds the app unhealthy after 120 s and returns to the previous revision"
+        },
+        {
+          "actor": "fleet service",
+          "action": "shows the change RolledBack with its reason"
+        },
+        {
+          "actor": "operator",
+          "action": "reads the reason with `otactl vehicle show`"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "the `systemctl` shim reports the unit failed for the new revision's image",
+          "the QM agent's health window is shortened to 3 s by its test configuration"
+        ],
+        "end_state": [
+          "`otactl vehicle show <vin> --json` shows the app back at r1 and the change `RolledBack` with reason `health-check-failed`"
+        ],
+        "pseudocode": "in src/ota/ota-e2e/tests/app_updates.rs after the first test: assign a release with digest d3, for which the shim fails; poll for at most 60 s; assert apps[name].image_digest == d1 or d2 (the previous) and change == {state:'RolledBack', reason:'health-check-failed'}"
+      }
+    }
+  ],
+  "handoffs": [
+    {
+      "id": "H-1",
+      "what": "the activation gate: before it activates a staged app revision, the QM agent asks the registered gate whether it may, passing whether the change is disruptive; with no gate registered every change is activated at once",
+      "to": "04",
+      "criteria": [
+        "REQ-2.1",
+        "REQ-2.2",
+        "REQ-2.3",
+        "REQ-2.4"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,657 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "01",
+  "spec_name": "ota_foundation",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Vehicle enrollment and identity",
+      "rationale": "A vehicle that cannot prove who it is cannot be told what to run.",
+      "system": "fleet service",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "the QM agent starts and holds no vehicle certificate",
+          "system": "QM agent",
+          "action": "generate a key pair and send an enrollment request carrying the VIN (the host's machine id, obtained from the host agent), the vehicle type read from the booted OS image's `vehicle.type` label, and the hardware architecture",
+          "contract": "the request is listed by `otactl enrollment list` with state `Pending`, its VIN, vehicle type and architecture within 10 s",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the `bootc` shim reports a booted image whose `vehicle.type` label is `bootc-qm`"
+            ],
+            "pseudocode": "new test in src/ota/ota-e2e/tests/foundation.rs: start the fleet service, host agent and QM agent with an empty identity directory; poll `otactl enrollment list --json` for at most 10 s; assert one entry with state == 'Pending', vin == the shim's machine id, type == 'bootc-qm', arch == the shim's architecture"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "the operator approves a pending request with `otactl enrollment approve <vin> [--label k=v ...]`",
+          "action": "issue a client certificate whose common name is the VIN and whose validity is 365 days, record the vehicle as `Enrolled` with its type and the given labels, and deliver the certificate to the vehicle",
+          "contract": "`otactl enrollment approve` exits 0; `otactl vehicle list` shows the vehicle `Enrolled` with its type and labels; a vehicle that is online holds the certificate within 30 s",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a vehicle type `bootc-qm` exists"
+            ],
+            "pseudocode": "new test in src/ota/fleet-service/tests/enrollment.rs: submit a request for VIN v; approve(v, labels={region:eu}); assert vehicle(v).state == 'Enrolled' and labels == {region:eu}; parse the issued certificate; assert subject CN == v and not_after - not_before == 365 days; assert a connected requester receives the certificate within 30 s"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "the operator denies a pending request with `otactl enrollment deny <vin> --reason <text>`",
+          "action": "mark the request `Rejected` and tell the vehicle the operator's reason",
+          "contract": "the QM agent logs `Rejected` with the reason and sends no new request for 3600 s; `otactl enrollment list` shows the request `Rejected`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/ota-qm-agent/tests/enrollment.rs with a fake clock: the fleet-service stub answers the request with Rejected('not ours'); assert the agent's log holds 'Rejected' and 'not ours'; advance the clock 3599 s and assert no second request; advance 1 s more and assert a second request"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "an enrollment request carries a VIN that is already enrolled under another public key",
+          "action": "refuse the request and leave the enrolled vehicle and its certificate unchanged",
+          "contract": "the requester receives the refusal `vin-in-use`; no pending request is created",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/enrollment.rs beside the approval test: enroll v with key k1; submit a request for v with key k2; assert the answer is 'vin-in-use'; assert vehicle(v).certificate is unchanged and pending_requests() is empty"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "the operator approves a request whose vehicle type the fleet service does not know",
+          "action": "refuse the approval and keep the request pending",
+          "contract": "`otactl enrollment approve` exits non-zero and prints `unknown-vehicle-type`; the request stays `Pending`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/otactl/tests/cli.rs: against a fleet service holding a pending request of type 'unknown-type', run `otactl enrollment approve <vin>`; assert exit code != 0; assert stderr contains 'unknown-vehicle-type'; assert the request is still 'Pending'"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "state_driven",
+          "condition": "the fleet service cannot be reached",
+          "system": "QM agent",
+          "action": "retry the enrollment request or the connection with a delay that doubles from 5 s and never exceeds 300 s, and apply no change to the vehicle",
+          "contract": "no two attempts are more than 300 s apart; no change is applied",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/enrollment.rs with a fake clock and a transport that always fails: record the delay before each of 10 attempts; assert the delays are 5, 10, 20, 40, 80, 160, 300, 300, 300, 300 s; assert no `podman`, `systemctl` or host-agent stage call was made"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Inventory reporting",
+      "rationale": "An operator can only steer a fleet whose actual state is in view.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "ubiquitous",
+          "action": "for any inventory report, include the booted, staged and rollback OS image references with digest and version, QM's state (`Running` or `Stopped`), for each app in QM its name, class, revision, image digest, image revision label, config digest, unit state and health, the update mode, each pending change with its state and reason, the pending approvals, the active and staged features, the in-vehicle signals, and the time of the report",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "new test in src/ota/ota-qm-agent/tests/inventory.rs: with a host-agent stub returning booted, staged and rollback images and a `podman` shim listing two containers, build a report; assert os.booted.digest, os.staged.digest, os.rollback.digest, qm.state == 'Running'; assert each app has name, class, revision, image_digest, image_revision, config_digest, unit_state, health; assert the keys mode, changes, approvals, features, signals, reported_at exist; with no staged image assert os.staged is null"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "a value of the inventory changes on the vehicle",
+          "action": "send a new inventory report",
+          "contract": "the fleet service's stored report holds the changed value within 60 s of the change",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/inventory.rs: connect the agent to a fleet-service stub; change the `podman` shim's answer for one app's image digest; assert the stub receives a report with the new digest within 10 s"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "state_driven",
+          "condition": "the vehicle is enrolled and connected",
+          "action": "send an inventory report at least every 60 s",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/inventory.rs with a fake clock and no change on the vehicle: advance 180 s; assert at least 3 reports were sent and no gap between two reports exceeds 60 s"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "state_driven",
+          "condition": "no inventory report of an enrolled vehicle arrived for 180 s",
+          "system": "fleet service",
+          "action": "show the vehicle as `Offline`",
+          "contract": "`otactl vehicle list` and `otactl vehicle show` say `Offline` from 180 s after the last report, and `Online` before",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "new test in src/ota/fleet-service/tests/inventory.rs with a fake clock: store a report for v; advance 179 s and assert vehicle(v).connection == 'Online'; advance 1 s more and assert 'Offline'; store a new report and assert 'Online'"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl vehicle show <vin>`",
+          "system": "otactl",
+          "action": "print the vehicle's last inventory report and the time it arrived, as JSON when `--json` is given",
+          "contract": "exit code 0; with `--json`, stdout is one JSON object with the keys `os`, `qm`, `apps`, `mode`, `changes`, `approvals`, `features`, `signals`, `reported_at`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/otactl/tests/cli.rs: against a fleet service holding a report for v, run `otactl vehicle show v --json`; assert exit code == 0; parse stdout as JSON; assert the keys os, qm, apps, mode, changes, approvals, features, signals, reported_at; run it without --json and assert stdout names the booted OS digest and every app"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "unwanted",
+          "condition": "`otactl vehicle show` names a VIN the fleet service does not know",
+          "system": "otactl",
+          "action": "refuse the command",
+          "contract": "non-zero exit code, `unknown-vehicle` on stderr, nothing on stdout",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/otactl/tests/cli.rs beside the show test: run `otactl vehicle show no-such-vin`; assert exit code != 0; assert stderr contains 'unknown-vehicle'; assert stdout is empty"
+          }
+        },
+        {
+          "id": "REQ-2.7",
+          "pattern": "unwanted",
+          "condition": "the host agent does not answer the QM agent within 5 s",
+          "action": "send the report with the OS and QM part marked `Unknown`",
+          "contract": "the report's OS part has state `Unknown` and reason `host-agent-unreachable`; the app part is still reported",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/inventory.rs with a host-agent stub that never answers: build a report; assert it is produced within 6 s; assert os.state == 'Unknown' and os.reason == 'host-agent-unreachable'; assert apps is still filled from the `podman` shim"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Vehicle types, releases and fleets",
+      "rationale": "The fleet service has to know which vehicles belong together before it can say what they run.",
+      "system": "fleet service",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl type create <name> --repository <repo> --arch <arch>`",
+          "action": "store the vehicle type with its name, OS image repository and architecture",
+          "contract": "exit code 0 and the type is listed by `otactl type list`; a second type of the same name is refused with `type-exists`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/fleet-service/tests/model.rs: create_type('bootc-qm', repo, 'aarch64'); assert list_types() holds it; create_type('bootc-qm', ...) again; assert the error is 'type-exists' and the stored type is unchanged"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl release create <file>` with a file that names every image by digest",
+          "action": "store the release, with its vehicle type, OS image digest and apps (each with class, image digest, config files, activation mode and minimum OS version), and never change it afterwards",
+          "contract": "exit code 0; `otactl release show <name>` returns the content of the file; a second release of the same name is refused with `release-exists` and the stored one is unchanged",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a vehicle type `bootc-qm` exists"
+            ],
+            "pseudocode": "in src/ota/fleet-service/tests/model.rs: create_release(file with one OS digest and two apps); assert show_release(name) equals the file's content; create_release with the same name and another digest; assert the error is 'release-exists' and show_release(name) is unchanged"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "unwanted",
+          "condition": "a release file names the OS image or an app image by tag instead of by digest",
+          "action": "refuse the release and store nothing",
+          "contract": "`otactl release create` exits non-zero and prints `not-pinned`; no release is stored",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/model.rs, a table over the release files {OS image by tag, app image by tag, vehicle type that does not exist}: create_release(file); assert the error is 'not-pinned', 'not-pinned', 'unknown-vehicle-type' in turn; assert list_releases() is empty after each"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "unwanted",
+          "condition": "a release file names a vehicle type that does not exist",
+          "action": "refuse the release and store nothing",
+          "contract": "`otactl release create` exits non-zero and prints `unknown-vehicle-type`; no release is stored",
+          "check": {
+            "same_as": "REQ-3.3"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "ubiquitous",
+          "action": "for any enrolled vehicle, make it a member of the one fleet whose vehicle type is the vehicle's and whose label selector matches the vehicle's labels, and of no fleet when none does",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/model.rs, a table over vehicles and fleets {labels match one fleet, labels match none, vehicle has no labels, fleet selector is empty}: assert fleet_of(v) is that fleet, none, none, and the fleet (an empty selector matches every vehicle of the type)"
+          }
+        },
+        {
+          "id": "REQ-3.6",
+          "pattern": "unwanted",
+          "condition": "the label selectors of two fleets of the vehicle's type both match a vehicle",
+          "action": "make the vehicle a member of neither fleet, show it with `fleet-conflict` naming both fleets, and keep its last desired state",
+          "contract": "`otactl vehicle show <vin>` shows `fleet-conflict` with both fleet names; the vehicle's desired state is unchanged",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/model.rs: vehicle v in fleet a with release r1; create fleet b of the same type whose selector also matches v; assert fleet_of(v) is none; assert vehicle(v).conditions holds 'fleet-conflict' naming a and b; assert desired_state(v) is still r1's"
+          }
+        },
+        {
+          "id": "REQ-3.7",
+          "pattern": "unwanted",
+          "condition": "a fleet's label selector matches a vehicle of another vehicle type",
+          "action": "leave the vehicle out of the fleet and show it on the fleet with `type-mismatch`",
+          "contract": "`otactl fleet show <fleet>` lists the vehicle with `type-mismatch` and not among its members",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/model.rs: fleet f of type 'bootc-qm' with selector region=eu; vehicle v of type 'bootc-noqm' with label region=eu; assert v is not in members(f); assert mismatches(f) holds v with 'type-mismatch'"
+          }
+        },
+        {
+          "id": "REQ-3.8",
+          "pattern": "unwanted",
+          "condition": "the operator assigns a release of another vehicle type to a fleet",
+          "action": "refuse the assignment and keep the fleet's release",
+          "contract": "`otactl fleet set-release` exits non-zero and prints `type-mismatch`; the fleet's release is unchanged",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/model.rs: fleet f of type 'bootc-qm' with release r1; assign(f, release of type 'bootc-noqm'); assert the error is 'type-mismatch'; assert f.release == r1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Delivering desired state and updating on demand",
+      "rationale": "A change the operator makes has to reach the vehicle, now or when it is back.",
+      "system": "fleet service",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "ubiquitous",
+          "action": "for any vehicle, give as its desired state its own override when it has one, else its fleet's release, else its vehicle type's default release, else nothing, with every `{{ .labels.<name> }}` in a config file replaced by the vehicle's label of that name",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "new test in src/ota/fleet-service/tests/desired.rs, a table over {override set, fleet release only, type default only, none of them, fleet config with `{{ .labels.region }}` and label region=eu}: assert desired_state(v) is the override, the fleet's release, the type's default, empty, and a config containing 'eu'"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "unwanted",
+          "condition": "a config file of the vehicle's desired state refers to a label the vehicle does not have",
+          "action": "keep the vehicle's previous desired state and show the vehicle with `render-error` naming the label",
+          "contract": "`otactl vehicle show <vin>` shows `render-error` with the label's name; the desired state the vehicle is given is the previous one",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/desired.rs beside the table: vehicle v without label 'region' in a fleet whose release r1 is in force; assign r2 whose config holds `{{ .labels.region }}`; assert desired_state(v) is still r1's; assert vehicle(v).conditions holds 'render-error' naming 'region'"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "event_driven",
+          "condition": "a vehicle's desired state changes through a release assigned to its fleet or its type, an override set or removed, or a label changed",
+          "action": "send a nudge to that vehicle when it is online",
+          "contract": "the vehicle's QM agent receives one nudge within 5 s; vehicles whose desired state did not change receive none",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/fleet-service/tests/reconcile.rs with a connected vehicle stub for v: assign a new release to v's fleet; assert the stub receives one nudge within 5 s; set an override on another vehicle; assert v's stub receives no further nudge"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "event_driven",
+          "condition": "the QM agent receives a nudge, reconnects to the fleet service, or 900 s have passed since its last reconcile",
+          "system": "QM agent",
+          "action": "fetch the desired state, compare it with the inventory, and record each difference as a change with state `Pending` for its applier",
+          "contract": "every difference appears in the vehicle's inventory as a change with state `Pending` within 10 s; a desired state equal to the inventory records no change",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/ota-qm-agent/tests/reconcile.rs with a fake clock, a table over the triggers {nudge received, connection re-established, 900 s since the last reconcile}: the fleet-service stub serves a desired state whose OS digest and one app image differ from the shims; assert the next report holds two changes (kind 'os' and kind 'app') with state 'Pending' within 10 s of the trigger; with an identical desired state assert no change is recorded"
+          }
+        },
+        {
+          "id": "REQ-4.5",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl vehicle update <vin> --now [--ttl <seconds>] [--force]` or `otactl fleet update <fleet> --now [--ttl <seconds>] [--force]`",
+          "action": "send each named vehicle a nudge with the given time-to-live (300 s when none is given) and the force flag, and print each vehicle as `Acknowledged` or `Expired`",
+          "contract": "exit code 0; one line per vehicle with `Acknowledged` or `Expired`; a vehicle that does not acknowledge within the time-to-live is `Expired`; the QM agent's reconcile sees the force flag",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/otactl/tests/cli.rs: with one connected and one never-connected vehicle in fleet f, run `otactl fleet update f --now --ttl 2 --force`; assert exit code == 0; assert stdout holds one line per vehicle, 'Acknowledged' for the connected and 'Expired' for the other; assert the connected stub saw ttl == 2 and force == true; run `otactl vehicle update <vin> --now` and assert the stub saw ttl == 300 and force == false"
+          }
+        },
+        {
+          "id": "REQ-4.6",
+          "pattern": "unwanted",
+          "condition": "the time-to-live given to an update command is below 1 s or above 86400 s",
+          "action": "refuse the command and send no nudge",
+          "contract": "the command exits non-zero and prints `invalid-ttl`; no nudge is sent; 1 s and 86400 s are accepted",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/reconcile.rs, a table over the ttl values {0, 86401}: update_now(v, ttl); assert the error is 'invalid-ttl' and no nudge was sent; with ttl in {1, 86400} assert a nudge was sent"
+          }
+        },
+        {
+          "id": "REQ-4.7",
+          "pattern": "unwanted",
+          "condition": "an update command names a VIN or a fleet the fleet service does not know",
+          "action": "refuse the command and send no nudge",
+          "contract": "the command exits non-zero and prints `unknown-vehicle` or `unknown-fleet`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/otactl/tests/cli.rs beside the update test: run `otactl vehicle update no-such-vin --now`; assert exit code != 0 and stderr contains 'unknown-vehicle'; run `otactl fleet update no-such-fleet --now`; assert exit code != 0 and stderr contains 'unknown-fleet'"
+          }
+        },
+        {
+          "id": "REQ-4.8",
+          "pattern": "unwanted",
+          "condition": "the QM agent cannot parse the desired state it fetched",
+          "system": "QM agent",
+          "action": "apply nothing of it and report a change with state `Failed` and reason `invalid-desired-state`",
+          "contract": "the inventory shows a change `Failed` with reason `invalid-desired-state`; nothing on the vehicle is changed",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/reconcile.rs: the fleet-service stub serves bytes that are not a desired state; trigger a reconcile; assert the next report holds one change with state 'Failed' and reason 'invalid-desired-state'; assert no shim and no host-agent operation other than status was called"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "The boundary between QM, the host and the cloud",
+      "rationale": "The QM partition talks to the cloud; the host must not be reachable through it.",
+      "system": "host agent",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "unwanted",
+          "condition": "a request on the host agent's socket names an operation other than `status`",
+          "action": "refuse the request and change nothing",
+          "contract": "the requester receives `unsupported-operation`; no command is run on the host",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "new test in src/ota/ota-host-agent/tests/operations.rs, a table over the requests {operation 'exec', operation '', a status request with unknown extra fields, bytes that are no request}: send each over the agent's socket; assert the answer is 'unsupported-operation'; assert the `bootc` shim recorded no call; send 'status' and assert it is answered with the booted image"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "ubiquitous",
+          "system": "QM agent",
+          "action": "for any message received on its cloud session, never pass it on to the host agent's session",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions"
+            ],
+            "pseudocode": "new test in src/ota/ota-e2e/tests/boundary.rs: a cloud peer sends a `status` request and a made-up `stage` request addressed to the host agent's address of the vehicle; assert the host agent's received-request count is unchanged after 5 s; assert the cloud peer receives no response"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "unwanted",
+          "condition": "a vehicle sends or subscribes under a VIN other than the common name of its certificate",
+          "system": "cloud Zenoh router",
+          "action": "drop the message and log the denial",
+          "contract": "the message reaches no subscriber, the subscription delivers nothing, and the router's log names the denied common name",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "certificates for vin-a and vin-b issued by a test authority the router trusts"
+            ],
+            "pseudocode": "in src/ota/ota-e2e/tests/boundary.rs: start a Zenoh router with the access-control configuration of `deploy/ota`; connect client A with a certificate of common name vin-a and a subscriber for vin-b's addresses; A publishes under vin-b's address and subscribes to it; assert the subscriber receives nothing within 5 s; assert A receives nothing published under vin-b; assert the router's log holds a denial naming vin-a; A publishes under vin-a's address and assert it is delivered"
+          }
+        },
+        {
+          "id": "REQ-5.4",
+          "pattern": "optional",
+          "condition": "the vehicle runs the image built from `manifests/bootc-qm.tmpl.yml`",
+          "system": "vehicle",
+          "action": "run the host agent on the host, listening only on a unix socket in a directory shared into QM, and the QM agent inside QM, connected to that socket and to the fleet service",
+          "contract": "both agents are active after boot, and the instance's enrollment request reaches the fleet service within 120 s of boot",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a QEMU exporter lease",
+              "the fleet service is reachable from the instance and its address is in the image's agent configuration"
+            ],
+            "pseudocode": "new Jumpstarter test in tests/ota_enroll_test.py, following tests/boot_test.py: power on, log in on the console; assert `systemctl is-active ota-host-agent` on the host and `ota-qm-agent` inside QM (through nsenter, as the README describes) both print 'active'; assert within 120 s that `otactl enrollment list --json` holds the instance's machine id with state 'Pending' and type 'bootc-qm'"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-6",
+      "title": "Deploying the cloud side on OpenShift",
+      "rationale": "A demo that needs hand-made cluster setup is not repeatable.",
+      "system": "cloud side",
+      "criteria": [
+        {
+          "id": "REQ-6.1",
+          "pattern": "event_driven",
+          "condition": "the operator runs `oc apply -k deploy/ota` for an empty namespace",
+          "action": "start the fleet service and the Zenoh router, make the fleet service's operator API reachable through a route and the router reachable through a passthrough route over TLS",
+          "contract": "both deployments are Available within 120 s; `otactl` reaches the operator API through its route; the router's route accepts a TLS connection",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "`oc` is logged in to an OpenShift cluster and <ns> is an empty namespace"
+            ],
+            "pseudocode": "new pytest in tests/ota_deploy_test.py, skipped when `oc whoami` fails: `oc apply -k deploy/ota -n <ns>`; assert `oc wait --for=condition=Available deployment --all --timeout=120s` succeeds; assert `otactl --server https://<api route> type list` exits 0; assert a TLS handshake with the router's route host succeeds; assert every pod's `openshift.io/scc` annotation is 'restricted-v2'; create a vehicle type, apply the manifests again, and assert `oc apply` reports the deployments unchanged and the type is still listed"
+          }
+        },
+        {
+          "id": "REQ-6.2",
+          "pattern": "ubiquitous",
+          "system": "fleet service",
+          "action": "for any vehicle type, fleet, release, vehicle, enrollment request, last inventory report and the key that signs vehicle certificates, keep it across a restart of the fleet service",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/fleet-service/tests/store.rs: start the service on a data directory; create a type, a release, a fleet, enroll a vehicle and store a report; stop and start the service on the same directory; assert each of them reads back equal; assert the vehicle's certificate issued before the restart still verifies against the service's authority"
+          }
+        },
+        {
+          "id": "REQ-6.3",
+          "pattern": "ubiquitous",
+          "action": "run every component under OpenShift's `restricted-v2` security context, as an arbitrary non-root user with no added capability and no host access",
+          "check": {
+            "same_as": "REQ-6.1"
+          }
+        },
+        {
+          "id": "REQ-6.4",
+          "pattern": "event_driven",
+          "condition": "the operator applies the manifests again",
+          "action": "change only what differs from what is deployed and keep the fleet service's state",
+          "check": {
+            "same_as": "REQ-6.1"
+          }
+        },
+        {
+          "id": "REQ-6.5",
+          "pattern": "unwanted",
+          "condition": "the fleet service cannot open its state store",
+          "system": "fleet service",
+          "action": "report itself not ready and answer no operator request",
+          "contract": "`GET /readyz` answers 503 with reason `store-unavailable` while `GET /healthz` answers 200; every operator API request answers 503",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/fleet-service/tests/store.rs: start the service on a data directory it cannot write; assert GET /healthz answers 200; assert GET /readyz answers 503 with reason 'store-unavailable'; assert GET on the type list answers 503"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A new vehicle enrolls and its inventory appears",
+      "steps": [
+        {
+          "actor": "QM agent",
+          "action": "starts without a certificate, asks the host agent for its status, and sends an enrollment request"
+        },
+        {
+          "actor": "host agent",
+          "action": "answers the status request with the machine id and the booted OS image"
+        },
+        {
+          "actor": "fleet service",
+          "action": "lists the request as Pending"
+        },
+        {
+          "actor": "operator",
+          "action": "approves the request with `otactl enrollment approve`"
+        },
+        {
+          "actor": "fleet service",
+          "action": "issues the certificate and records the vehicle as Enrolled"
+        },
+        {
+          "actor": "QM agent",
+          "action": "reconnects with its certificate and sends its first inventory report"
+        },
+        {
+          "actor": "operator",
+          "action": "reads the inventory with `otactl vehicle show`"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "a vehicle type `bootc-qm` exists"
+        ],
+        "end_state": [
+          "`otactl vehicle show <vin> --json` returns a report whose booted OS digest is the shim's and whose apps are the shim's containers",
+          "the QM agent's identity directory holds a certificate whose common name is the VIN"
+        ],
+        "pseudocode": "new test in src/ota/ota-e2e/tests/foundation.rs: start the four processes; wait for the Pending request; run `otactl enrollment approve <vin> --label region=eu`; poll `otactl vehicle show <vin> --json` for at most 60 s; assert os.booted.digest == shim digest and len(apps) == number of shim containers"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "An operator assigns a release and the vehicle records the change",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "creates a release with `otactl release create` and assigns it to the vehicle's fleet"
+        },
+        {
+          "actor": "fleet service",
+          "action": "resolves the vehicle's desired state and sends it a nudge"
+        },
+        {
+          "actor": "QM agent",
+          "action": "fetches the desired state and compares it with its inventory"
+        },
+        {
+          "actor": "QM agent",
+          "action": "reports each difference as a change with state Pending"
+        },
+        {
+          "actor": "operator",
+          "action": "sees the pending changes with `otactl vehicle show`"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "the vehicle of PATH-1 is enrolled and a member of a fleet"
+        ],
+        "end_state": [
+          "within 10 s of the assignment, `otactl vehicle show <vin> --json` lists one change of kind `os` and one of kind `app`, both `Pending`"
+        ],
+        "pseudocode": "in src/ota/ota-e2e/tests/foundation.rs after the enrollment test: create a release whose OS digest and one app digest differ from the shims; `otactl fleet set-release`; poll `otactl vehicle show <vin> --json`; assert changes == [{kind:'os',state:'Pending'},{kind:'app',state:'Pending'}]"
+      }
+    }
+  ],
+  "handoffs": [
+    {
+      "id": "H-1",
+      "what": "the app change applier: the QM agent hands every app difference of the desired state, as a change in state `Pending`, to the applier registered for apps",
+      "to": "02",
+      "criteria": [
+        "REQ-4.4"
+      ]
+    },
+    {
+      "id": "H-2",
+      "what": "the OS change applier: the QM agent hands the OS image difference of the desired state to the applier registered for the OS, and the host agent's operation allowlist takes the applier's operations",
+      "to": "03",
+      "criteria": [
+        "REQ-4.4",
+        "REQ-5.1"
+      ]
+    },
+    {
+      "id": "H-3",
+      "what": "the force flag of a nudge, which the QM agent's reconcile receives and passes to whatever decides about approval",
+      "to": "04",
+      "criteria": [
+        "REQ-4.5"
+      ]
+    }
+  ],
+  "external_apis": [
+    {
+      "package": "up-transport-zenoh",
+      "version": "0.9.1",
+      "verified": true,
+      "symbols": [
+        {
+          "name": "UPTransportZenoh::builder",
+          "import_path": "up_transport_zenoh::UPTransportZenoh",
+          "signature": "pub fn builder<U: Into<String>>(local_authority: U) -> Result<UPTransportZenohBuilder<InitialBuilderState>, UStatus>",
+          "notes": "Refuses an empty or `*` authority; the VIN is the authority. Followed by with_config, with_config_path or with_session, then build()."
+        }
+      ]
+    },
+    {
+      "package": "zenoh",
+      "version": "1.10.2",
+      "verified": false,
+      "symbols": [
+        {
+          "name": "open",
+          "import_path": "zenoh::open",
+          "signature": "pub fn open<TryIntoConfig>(config: TryIntoConfig) -> OpenBuilder<TryIntoConfig>",
+          "notes": "Signature not read. Read: default features include transport_unixsock-stream, transport_tls and transport_quic; access-control subjects accept cert_common_names."
+        }
+      ]
+    },
+    {
+      "package": "up-rust",
+      "version": "0.9.0",
+      "verified": false,
+      "symbols": [
+        {
+          "name": "UTransport",
+          "import_path": "up_rust::UTransport",
+          "signature": "trait UTransport { async fn send(&self, message: UMessage) -> Result<(), UStatus>; async fn register_listener(&self, source_filter: &UUri, sink_filter: Option<&UUri>, listener: Arc<dyn UListener>) -> Result<(), UStatus>; }"
+        }
+      ]
+    }
+  ]
+}

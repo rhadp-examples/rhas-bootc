@@ -1,0 +1,97 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "03",
+  "spec_name": "os_image_updates",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "make ota-test",
+    "linter": "make ota-lint",
+    "spec_tests": "cargo test --manifest-path src/ota/Cargo.toml -p ota-host-agent -p ota-qm-agent -p ota-e2e",
+    "evidence_tests": "scripts/ota-evidence.sh {tests}"
+  },
+  "dependencies": [
+    {
+      "spec": "01",
+      "reason": "uses the host agent and its operation allowlist, the QM agent's reconcile and OS applier hook, the fleet service, otactl and the end-to-end harness"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Stage OS images at the QM agent's request",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-host-agent/tests/os_update.rs` and `ota-qm-agent/tests/os.rs`",
+        "Register an OS applier with the reconcile of package 01: when the desired OS digest differs from the booted one and is not staged, send the host agent one `stage` request and report the change with the state it answers",
+        "Add `stage` to the host agent's operations: refuse a reference that is not pinned by digest with `not-pinned`",
+        "Read the image's `vehicle.type` label from the registry with `skopeo inspect` and refuse an image whose label is missing or differs from the booted image's with `type-mismatch`",
+        "Stage with `bootc switch` to the digest reference without applying; try 3 times with a growing delay, then answer `Failed` with `pull-failed`",
+        "Report `Downloading` while staging and `ReadyToActivate` once `bootc status --json` shows the image staged; confirm the fields of `bootc status --json` on the bootc version AutoSD ships before relying on them"
+      ],
+      "touches": [
+        "src/ota/ota-host-agent",
+        "src/ota/ota-host-agent/tests/os_update.rs",
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/os.rs",
+        "src/ota/ota-proto"
+      ],
+      "takes_handoffs": [
+        "01:H-2"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Activate, verify after the reboot and roll back",
+      "criteria": [
+        "REQ-2",
+        "REQ-3"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing tests in `ota-host-agent/tests/os_update.rs`, `ota-qm-agent/tests/os.rs` and `ota-e2e/tests/os_updates.rs`",
+        "Add `activate` to the host agent's operations: refuse a digest that is not the staged one with `not-staged`; otherwise record in the agent's state directory on the host that this digest awaits verification, answer `Activating` and reboot",
+        "Have the QM agent send `activate` once the image is `ReadyToActivate` and the registered activation gate allows it; with no gate registered send it at once",
+        "On start while a digest awaits verification: when the booted image is that digest, check for up to 300 s (configurable for tests) that `qm.service` is active, that the QM agent has connected, and that every platform-bound app the QM agent reports is healthy; on success report `Updated` and clear the record",
+        "When the window ends with a check failing, run `bootc rollback`, reboot, and after that boot report `RolledBack` with `health-check-failed` and the names of the failed checks; decide this from the host alone, with no call to QM or the network",
+        "On start while a digest awaits verification and the previous image is booted, report `RolledBack` with `boot-failed`",
+        "Add `rollback` to the host agent's operations, refusing with `no-rollback-image` when there is none",
+        "Have the QM agent remember a rolled-back digest and send no `stage` request for it while the desired state names it",
+        "Teach the end-to-end harness to play a reboot: on the `systemctl` shim's reboot it restarts both agents with the `bootc` shim's staged image booted, or with the previous one after a rollback"
+      ],
+      "touches": [
+        "src/ota/ota-host-agent",
+        "src/ota/ota-host-agent/tests/os_update.rs",
+        "src/ota/ota-qm-agent",
+        "src/ota/ota-qm-agent/tests/os.rs",
+        "src/ota/ota-e2e",
+        "src/ota/ota-e2e/tests/os_updates.rs"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Prove OS update and rollback on QEMU and the TI SK-AM69",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the behaviours of this task as failing Jumpstarter tests in `tests/ota_os_update_test.py`, parametrised over the exporter selectors of QEMU and the TI SK-AM69",
+        "First establish how the `bootc-qm` image counts boots and falls back to the previous deployment after 3 failed boots, on QEMU's bootloader and on U-Boot of the SK-AM69, and write what was found into `docs/ota.md`; the PRD marks this as not found anywhere it read",
+        "Configure that boot counting in `manifests/bootc-qm.tmpl.yml`, with the boot marked good only once the host agent's post-boot check has passed",
+        "Give the image a version label that changes with every build, so two builds differ in digest and version",
+        "Add build variants for the tests: one whose QM does not start and one that does not reach its boot-complete target, built and pushed by a pipeline following `.tekton/pr-build-qm.yaml`",
+        "Run both tests on a QEMU lease and on an SK-AM69 lease and record the result in `docs/ota.md`"
+      ],
+      "touches": [
+        "manifests/bootc-qm.tmpl.yml",
+        "manifests/bootc-qm-faulty.tmpl.yml",
+        ".tekton/pr-build-qm.yaml",
+        "tests/ota_os_update_test.py",
+        "docs/ota.md"
+      ],
+      "done_when": [
+        "`tests/ota_os_update_test.py` passes on a QEMU lease and on an SK-AM69 lease, or each is reported as not run for want of the lease"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,398 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "06",
+  "spec_name": "fleet_dashboard",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Seeing the fleet",
+      "rationale": "A fleet of two hundred vehicles cannot be read one `otactl` call at a time.",
+      "system": "dashboard",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "the operator opens the vehicle list",
+          "action": "list every vehicle with its VIN, vehicle type, fleet, whether it is online or offline, its booted OS version, its update state, and whether it is simulated or real",
+          "contract": "one row per enrolled vehicle with those seven values; with no vehicle the page says `No vehicles enrolled`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/fleet-dashboard/src/web/pages/pages.test.tsx with the fleet service's API stubbed at HTTP: render the vehicle list for {two real and one simulated vehicle, one of them offline; no vehicle at all}: assert one row per vehicle showing vin, type, fleet, 'Online' or 'Offline', OS version, update state and a 'Simulated' badge only on the simulated one; for the empty fleet assert the text 'No vehicles enrolled'"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "the operator opens a vehicle",
+          "action": "show the vehicle's whole inventory beside its desired state, with every value that differs marked",
+          "contract": "every part of the inventory is shown; a value that differs from the desired state is marked as differing",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/fleet-dashboard/src/web/pages/pages.test.tsx: render the vehicle page for an inventory whose app `number-station` is at revision r1 while the desired state names r2, and whose OS digest equals the desired one; assert the OS, QM, apps, mode, changes, approvals, features and signals sections are shown; assert the app row is marked as differing and the OS row is not"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "event_driven",
+          "condition": "the operator opens one of the pages for vehicle types, fleets, releases, enrollments, approvals or entitlements",
+          "action": "list the vehicle types, fleets (each with its release, mode and members), releases, pending enrollments, pending approvals and entitlements",
+          "contract": "the page lists every item the fleet service holds of that kind, and says so when there is none",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/fleet-dashboard/src/web/pages/pages.test.tsx, a table over the pages {types, fleets, releases, enrollments, approvals, entitlements} with two items each from the stubbed API: assert both items are shown with their names; for fleets assert release, mode and member count; with an empty answer assert each page's empty text"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "state_driven",
+          "condition": "a page of the dashboard is open",
+          "action": "show a change that a vehicle reported within 5 s of the report reaching the fleet service, without the operator reloading",
+          "contract": "the page shows the reported value no later than 5 s after the fleet service has it",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/fleet-dashboard/src/web/pages/pages.test.tsx with fake timers: render the vehicle list; change the stubbed API's answer for one vehicle's update state from 'Verifying' to 'Updated'; advance 5 s; assert the row shows 'Updated' and the page was not reloaded"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "the dashboard cannot reach the fleet service",
+          "action": "keep showing the last data it received, marked as stale, with the message `Fleet service unavailable`",
+          "contract": "the dashboard's server answers its data requests with 502 and `fleet-service-unavailable`; the page shows `Fleet service unavailable` and keeps the last data",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/fleet-dashboard/src/server/fleet.test.ts: with the fleet service's address pointing at a closed port, GET the dashboard server's vehicle endpoint; assert status 502 and body {error: 'fleet-service-unavailable'}; in src/fleet-dashboard/src/web/pages/pages.test.tsx: after one good answer make the stubbed API fail; advance 5 s; assert the rows are still shown, a 'Fleet service unavailable' alert is visible and the data is marked stale"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Acting on the fleet",
+      "rationale": "Everything the operator can do in `otactl` must be one click away during a demo.",
+      "system": "dashboard",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "the operator approves or denies a pending enrollment",
+          "action": "pass the decision, with the labels given on approval, to the fleet service and show the request's new state",
+          "contract": "the fleet service receives the same request `otactl enrollment approve|deny` sends; the page shows the request `Enrolled` or `Rejected`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/fleet-dashboard/src/server/fleet.test.ts, a table over the operator actions {approve enrollment with labels, deny enrollment with reason, approve change, deny change, assign release to fleet, set vehicle override, set fleet mode, update now for a vehicle, update now with force for a fleet, grant entitlement with end date, revoke entitlement}: POST the dashboard server's endpoint for the action against a recording fleet-service stub; assert the stub received exactly the operator API call `otactl` makes for it, with the same arguments; assert status 200 and the stub's answer passed on"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "the operator approves or denies a change that awaits approval",
+          "action": "pass the decision to the fleet service and show the change's new state",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "event_driven",
+          "condition": "the operator assigns a release to a fleet, sets or clears a vehicle's override, or sets a fleet's mode",
+          "action": "pass the assignment to the fleet service and show the fleet's or the vehicle's new setting",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "event_driven",
+          "condition": "the operator chooses `Update now`, with or without force, for a vehicle or a fleet",
+          "action": "send the update command to the fleet service and show each vehicle as `Acknowledged` or `Expired`, and each change that still waits as `AwaitingApproval`",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "event_driven",
+          "condition": "the operator grants or revokes an entitlement",
+          "action": "pass the grant, with its end date when one is given, or the revocation to the fleet service and show the entitlements as they then are",
+          "check": {
+            "same_as": "REQ-2.1"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "unwanted",
+          "condition": "the fleet service refuses an action",
+          "action": "show the fleet service's reason in an alert and leave the page's data as it was",
+          "contract": "the dashboard's server passes on the refusal's status and reason; the page shows the reason and changes nothing",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/fleet-dashboard/src/server/fleet.test.ts: the stub refuses `assign release` with 409 and reason 'type-mismatch'; assert the dashboard server answers 409 with {error: 'type-mismatch'}; in src/fleet-dashboard/src/web/pages/pages.test.tsx: click `Assign` with that answer stubbed; assert an alert containing 'type-mismatch' is visible and the fleet's shown release is unchanged"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Logging in",
+      "rationale": "The dashboard is the one thing in this demo that faces people, so it asks who they are.",
+      "system": "dashboard",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "unwanted",
+          "condition": "a request reaches the dashboard's route without an OpenShift session",
+          "action": "have OpenShift's OAuth proxy answer with the cluster's login and serve no dashboard page or data",
+          "contract": "the answer is the proxy's redirect or sign-in page; after logging in with any cluster user the operator lands on the vehicle list",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "`oc` is logged in to the OpenShift cluster where `deploy/ota` is applied",
+              "the logged-in user may get the dashboard's service in the namespace"
+            ],
+            "pseudocode": "new pytest in tests/ota_dashboard_test.py, skipped when `oc whoami` fails: GET the dashboard route's `/` and its vehicle data endpoint without credentials and without following redirects; assert neither answer is 200 with dashboard content: each is a redirect to, or the proxy's sign-in page for, the cluster's OAuth; GET `/` with the header `Authorization: Bearer $(oc whoami -t)`; assert status 200 and the page's title"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "ubiquitous",
+          "action": "for any page and any data endpoint, serve it to a request that reaches the dashboard's own server, with no sign-in of its own, and start without any sign-in setting",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "extends the server tests in src/fleet-dashboard/src/server/app.test.ts: start the server with no `SESSION_SECRET` and no Google setting; assert it starts; GET `/`, `/vehicles` and the vehicle data endpoint with no cookie; assert status 200 for each and no redirect to `/signin`; GET `/signin` and `/auth/google`; assert 404"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "ubiquitous",
+          "action": "answer `GET /healthz` with `{\"ok\":true}` without any login",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "extends the health test in src/fleet-dashboard/src/server/app.test.ts: GET `/healthz` with no cookie; assert status 200 and body {ok: true}; with the fleet service unreachable assert it is still 200"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Deploying the dashboard and the simulated fleet",
+      "rationale": "They come up with the rest of the cloud side, or the demo has a second setup step.",
+      "system": "cloud side",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "the operator runs `oc apply -k deploy/ota` for a namespace",
+          "action": "start the dashboard as a container behind OpenShift's OAuth proxy and a TLS route, with liveness and readiness probes on `/healthz`, under `restricted-v2`",
+          "contract": "the dashboard's deployment is Available within 120 s and its route answers over TLS",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "`oc` is logged in to an OpenShift cluster and <ns> is an empty namespace"
+            ],
+            "pseudocode": "extends tests/ota_deploy_test.py: after `oc apply -k deploy/ota -n <ns>` assert the dashboard deployment is Available within 120 s; assert its pod has the dashboard container and the proxy container, both probes of the dashboard container on `/healthz`, and the `openshift.io/scc` annotation 'restricted-v2'; assert the route's TLS termination is set and that GET on it without credentials does not return the dashboard"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "event_driven",
+          "condition": "the operator runs `oc apply -k deploy/ota` for a namespace",
+          "action": "start the simulated vehicles as one deployment whose count, vehicle type, labels and VIN prefix are set in the manifests, 50 of type `bootc-noqm` by default",
+          "contract": "50 simulated vehicles ask for enrollment within 120 s and are `Online` within 120 s of their approval",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the vehicle type `bootc-noqm` exists in the fleet service"
+            ],
+            "pseudocode": "in tests/ota_deploy_test.py after the dashboard assertions: assert within 120 s that `otactl enrollment list --json` holds 50 requests whose VINs start with the manifests' prefix and whose type is 'bootc-noqm', all marked simulated; approve them with `otactl enrollment approve --prefix`; assert within 120 s that `otactl vehicle list --json` shows 50 simulated vehicles 'Online'"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "Simulated vehicles",
+      "rationale": "Fleets need numbers that hardware on a desk cannot provide.",
+      "system": "simulated vehicle",
+      "criteria": [
+        {
+          "id": "REQ-5.1",
+          "pattern": "event_driven",
+          "condition": "the operator starts `ota-sim --count <n> --type <vehicle type> [--label k=v ...] --vin-prefix <prefix>` with n from 1 to 200",
+          "action": "start that many simulated vehicles, each with the VIN `<prefix>-<number>` numbered from 0001, the given vehicle type and labels, and have each ask for enrollment marked as simulated",
+          "contract": "n enrollment requests appear within 60 s, each marked simulated; `otactl vehicle list` and the dashboard mark the vehicles simulated",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/ota-sim/tests/sim.rs against a fleet service and router in the test process: run `ota-sim --count 3 --type bootc-noqm --label region=eu --vin-prefix SIM`; assert within 60 s that the pending requests are SIM-0001, SIM-0002, SIM-0003 with type 'bootc-noqm' and simulated == true; approve them; assert each vehicle is 'Enrolled' with label region=eu and reports an inventory"
+          }
+        },
+        {
+          "id": "REQ-5.2",
+          "pattern": "unwanted",
+          "condition": "`ota-sim` is given a count below 1 or above 200",
+          "action": "refuse to start and start no vehicle",
+          "contract": "non-zero exit code and `invalid-count` on stderr; no enrollment request is sent",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-sim/tests/sim.rs, a table over arguments {--count 0, --count 201, --fault melt, no --vin-prefix}: run `ota-sim`; assert exit code != 0 and stderr 'invalid-count', 'invalid-count', 'invalid-fault', 'missing-vin-prefix'; assert no connection to the router was opened; with --count 1 and --count 200 assert it starts"
+          }
+        },
+        {
+          "id": "REQ-5.3",
+          "pattern": "ubiquitous",
+          "action": "for any desired state and approval a real vehicle would follow, go through the same change states with the QM agent's own update logic against a simulated host and QM, with no bootc, no reboot and no container, an OS update taking the configured time (20 s by default) in place of a reboot",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-sim/tests/sim.rs with `--os-update-seconds 2`, a table over {release with a new app image, release with a new OS digest, the same in safe mode with operator approval}: assert each simulated vehicle's changes pass 'Downloading', 'ReadyToActivate', 'Activating', 'Verifying', 'Updated' in that order, with 'AwaitingApproval' before 'Activating' in safe mode until approved; assert the OS change takes at least 2 s; assert no `bootc`, `podman` or `systemctl` process was started"
+          }
+        },
+        {
+          "id": "REQ-5.4",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl enrollment approve --prefix <vin prefix> [--label k=v ...]`",
+          "system": "otactl",
+          "action": "approve every pending enrollment request whose VIN starts with the prefix, with the given labels",
+          "contract": "exit code 0; every matching request is approved and listed; requests with another prefix stay `Pending`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/otactl/tests/cli.rs: with pending requests SIM-0001, SIM-0002 and REAL-1, run `otactl enrollment approve --prefix SIM --label stage=canary`; assert exit code 0 and stdout names two vehicles; assert both are 'Enrolled' with the label and REAL-1 is still 'Pending'; with a prefix matching nothing assert exit code 0 and 'no pending request'"
+          }
+        },
+        {
+          "id": "REQ-5.5",
+          "pattern": "ubiquitous",
+          "system": "fleet service",
+          "action": "with 200 simulated vehicles enrolled, keep every one of them `Online` and bring all of them to `Updated` within 300 s of an app release being assigned to their fleet",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/ota-e2e/tests/simulated_fleet.rs: start the fleet service, the router and `ota-sim --count 200`; approve by prefix; assert 200 vehicles 'Online' within 120 s; assign an app release to their fleet; assert within 300 s that all 200 show the change 'Updated' and none turned 'Offline' meanwhile"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-6",
+      "title": "Injected faults",
+      "rationale": "Rollback is the point of the demo, so it has to be showable on many vehicles at once.",
+      "system": "simulated vehicle",
+      "criteria": [
+        {
+          "id": "REQ-6.1",
+          "pattern": "optional",
+          "condition": "`ota-sim` is started with `--fault download|health|boot[:<share from 0 to 1>]`",
+          "action": "fail that step on the given share of the simulated vehicles and report it as a real vehicle would: a failed download as `Failed` with `pull-failed`, a failed app health check as `RolledBack` with `health-check-failed`, a failed OS boot as `RolledBack` with `boot-failed`",
+          "contract": "the share of vehicles, rounded down and chosen by VIN so that a rerun picks the same ones, ends in the fault's state and reason; the rest end `Updated`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-sim/tests/sim.rs with `--count 10 --os-update-seconds 1`, a table over {--fault download:0.5, --fault health:0.5, --fault boot:0.5, --fault boot}: assign an app release, or an OS release for boot; assert exactly 5 vehicles (all 10 for the last) end with 'Failed'/'pull-failed', 'RolledBack'/'health-check-failed', 'RolledBack'/'boot-failed' and keep their previous revision or OS digest; assert the others end 'Updated'; assert the same vehicles fail on a second run with the same prefix"
+          }
+        },
+        {
+          "id": "REQ-6.2",
+          "pattern": "unwanted",
+          "condition": "`ota-sim` is given a fault other than `download`, `health` or `boot`, or a share outside 0 to 1",
+          "action": "refuse to start and start no vehicle",
+          "contract": "non-zero exit code and `invalid-fault` on stderr; no enrollment request is sent",
+          "check": {
+            "same_as": "REQ-5.2"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "An operator enrolls a simulated fleet and releases an update from the dashboard",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "starts 50 simulated vehicles and opens the dashboard's enrollment page"
+        },
+        {
+          "actor": "simulated vehicle",
+          "action": "asks the fleet service for enrollment"
+        },
+        {
+          "actor": "dashboard",
+          "action": "lists the 50 pending requests from the fleet service"
+        },
+        {
+          "actor": "operator",
+          "action": "approves them and assigns an app release to their fleet in the dashboard"
+        },
+        {
+          "actor": "fleet service",
+          "action": "enrolls the vehicles and sends each a nudge"
+        },
+        {
+          "actor": "simulated vehicle",
+          "action": "goes through the update states and reports Updated"
+        },
+        {
+          "actor": "dashboard",
+          "action": "shows all 50 vehicles Online and Updated"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "dashboard server",
+          "fleet service",
+          "Zenoh router",
+          "ota-sim"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, `ota-sim --count 50` and the dashboard's server (the built container entry point) run as separate processes on the test machine",
+          "the vehicle type `bootc-noqm`, a fleet for it and an app release exist"
+        ],
+        "end_state": [
+          "the dashboard server's vehicle endpoint returns 50 vehicles, all simulated, `Online`, with the app change `Updated`",
+          "every action reached the fleet service through the dashboard's server, not through `otactl`"
+        ],
+        "pseudocode": "new test in src/ota/ota-e2e/tests/simulated_fleet.rs: start the processes; GET the dashboard server's enrollment endpoint until it lists 50; POST its approve endpoint for each; POST its assign-release endpoint; poll its vehicle endpoint for at most 300 s; assert 50 rows with simulated == true, connection == 'Online' and update state == 'Updated'"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "Half of a simulated fleet fails an OS update and the dashboard shows the rollback",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "starts 10 simulated vehicles with a boot fault on half of them and assigns an OS release"
+        },
+        {
+          "actor": "fleet service",
+          "action": "sends each vehicle a nudge"
+        },
+        {
+          "actor": "simulated vehicle",
+          "action": "plays the OS update, and on the faulted half the failed boot and the return to the previous image"
+        },
+        {
+          "actor": "fleet service",
+          "action": "holds five vehicles Updated and five RolledBack with boot-failed"
+        },
+        {
+          "actor": "dashboard",
+          "action": "shows both groups with their state and reason"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "dashboard server",
+          "fleet service",
+          "Zenoh router",
+          "ota-sim"
+        ],
+        "setup": [
+          "the processes of PATH-1 with `ota-sim --count 10 --fault boot:0.5 --os-update-seconds 2`, enrolled and in one fleet"
+        ],
+        "end_state": [
+          "the dashboard server's vehicle endpoint returns five vehicles with the OS change `Updated` on the new digest and five `RolledBack` with reason `boot-failed` on the previous digest"
+        ],
+        "pseudocode": "in src/ota/ota-e2e/tests/simulated_fleet.rs: assign an OS release; poll the dashboard server's vehicle endpoint for at most 120 s; assert count(state == 'Updated') == 5 and count(state == 'RolledBack' and reason == 'boot-failed') == 5"
+      }
+    }
+  ]
+}

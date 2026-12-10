@@ -1,0 +1,375 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "04",
+  "spec_name": "safe_mode_approval",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Update modes",
+      "rationale": "Some fleets may update whenever they can; others must never be interrupted without consent.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl fleet set-mode <fleet> automatic|safe` or `otactl vehicle set-mode <vin> automatic|safe|inherit`",
+          "system": "fleet service",
+          "action": "store the mode and give each vehicle as its mode its own override when it has one, else its fleet's mode, else `automatic`, delivered with its desired state",
+          "contract": "exit code 0; `otactl vehicle show <vin>` shows the resulting mode once the vehicle has reported",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/fleet-service/tests/approvals.rs, a table over {fleet safe and no override, fleet safe and vehicle override automatic, fleet automatic and override safe, no fleet, override cleared with `inherit`}: assert mode_of(v) is safe, automatic, safe, automatic, and the fleet's again; assert the desired state served to the vehicle carries that mode and that a mode change sends the vehicle a nudge"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "unwanted",
+          "condition": "a set-mode command gives a mode other than `automatic`, `safe` or, for a vehicle, `inherit`",
+          "system": "otactl",
+          "action": "refuse the command and keep the mode",
+          "contract": "non-zero exit code and `invalid-mode` on stderr; the stored mode is unchanged",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/otactl/tests/cli.rs: run `otactl fleet set-mode f sometimes`; assert exit code != 0 and stderr contains 'invalid-mode'; assert the fleet's mode is unchanged"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "state_driven",
+          "condition": "the vehicle's mode is `automatic`",
+          "action": "activate every change as soon as it is staged",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "new test in src/ota/ota-qm-agent/tests/gate.rs, a table over staged changes {disruptive app change, non-disruptive config change, OS image}: with mode automatic ask the gate; assert it answers 'activate' for each without consulting approvals or the vehicle-state service"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "state_driven",
+          "condition": "the vehicle's mode is `safe`",
+          "action": "activate a staged change that is not disruptive as soon as it is staged",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/gate.rs: with mode safe and no approval of any kind, ask the gate for a config change with activation mode `reload` and for one with `none`; assert 'activate' for both"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "state_driven",
+          "condition": "the vehicle's mode is `safe`",
+          "action": "hold a staged disruptive change (an app restart, a reboot) in `AwaitingApproval`, list it among the pending approvals of the inventory, and not activate it",
+          "contract": "the inventory shows the change `AwaitingApproval` and lists it under pending approvals; the app is not restarted and the host does not reboot",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/gate.rs with shims: with mode safe stage an app change with activation mode `restart` and an OS image; assert both changes are 'AwaitingApproval' and listed in report.approvals with their kind; advance a fake clock 3600 s and assert the `systemctl` shim recorded no restart and the host-agent stub no `activate`"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Operator approval",
+      "rationale": "The operator releases a disruptive change; without that it stays where it is.",
+      "system": "fleet service",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl approval approve <vin> <change>` for a change that awaits approval",
+          "action": "record the approval, deliver it to the vehicle, and keep it until the vehicle activates the change or the change leaves the vehicle's desired state",
+          "contract": "exit code 0; `otactl approval list` shows the change as approved by the operator; the approval never expires by time",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/fleet-service/tests/approvals.rs with a fake clock and a vehicle stub reporting change c as AwaitingApproval: approve(v, c); assert the stub receives the approval within 5 s; advance 30 days; assert approval(v, c) still holds; disconnect and reconnect the stub and assert it receives the approval again"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl approval deny <vin> <change>` for a change that awaits approval",
+          "system": "QM agent",
+          "action": "mark the change `Denied`, leave it staged, and not activate it until it is approved again",
+          "contract": "the inventory shows the change `Denied`; it stays staged and is not activated, also when the vehicle state would allow it",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/gate.rs: hold a staged disruptive change with the vehicle-state stub approving; deliver an operator denial; assert the change is 'Denied', the staged revision is still on disk, and nothing was activated; deliver an operator approval; assert the change is activated"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "unwanted",
+          "condition": "an approval command names a change that does not await approval on that vehicle",
+          "system": "otactl",
+          "action": "refuse the command",
+          "contract": "non-zero exit code and `unknown-change` on stderr; nothing is recorded",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/otactl/tests/cli.rs, a table over {change id that does not exist, change that is already Updated, unknown VIN}: run `otactl approval approve`; assert exit code != 0 and stderr 'unknown-change', 'unknown-change', 'unknown-vehicle'"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "event_driven",
+          "condition": "a change with an operator approval or denial is no longer part of the vehicle's desired state",
+          "action": "drop the operator's approval or denial of that change",
+          "contract": "the change that replaces it awaits a new operator approval",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/fleet-service/tests/approvals.rs: approve(v, c) for a change to release r2; assign r3 to the fleet; assert approval(v, c) is gone; the stub reports a new change c2 as AwaitingApproval; assert c2 has no operator approval"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "event_driven",
+          "condition": "the operator runs `otactl approval list [--json]`",
+          "system": "otactl",
+          "action": "print every change that awaits approval with its VIN, change id, kind, the operator's decision and the vehicle-state reason",
+          "contract": "exit code 0; one entry per awaiting change, an empty list when there is none",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/otactl/tests/cli.rs: with two vehicles each reporting one awaiting change, one approved by the operator, run `otactl approval list --json`; assert two entries with vin, change, kind, operator in {'approved','pending'} and vehicle_state reason; with none awaiting assert an empty list and exit code 0"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "The vehicle-state service",
+      "rationale": "Only the vehicle knows whether now is a safe moment.",
+      "system": "vehicle-state service",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "someone on the host runs `vehicle-state set` with one or more of `parked=true|false`, `ignition=on|off`, `battery=<0-100>`, `trailer=connected|disconnected`",
+          "action": "store the given values, publish the new state to its subscribers, and keep it across its own restart",
+          "contract": "exit code 0; `vehicle-state get` prints the stored state; values not named keep their value",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/vehicle-state/tests/state.rs: run `vehicle-state set parked=true ignition=off battery=80 trailer=connected`; assert exit code 0; assert `vehicle-state get --json` returns those four values; assert a subscriber on the in-vehicle session received the new state; restart the service and assert `get` returns the same; on first start with no stored state assert parked=false, ignition=on, battery=100, trailer=disconnected"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "unwanted",
+          "condition": "`vehicle-state set` is given an unknown key, a value outside its range, or no argument",
+          "action": "refuse the command and keep the state",
+          "contract": "non-zero exit code and `invalid-state` on stderr; the stored state is unchanged",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/vehicle-state/tests/state.rs, a table over arguments {speed=5, battery=101, battery=-1, parked=maybe, no argument}: run `vehicle-state set`; assert exit code != 0 and stderr contains 'invalid-state'; assert `get` is unchanged"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "ubiquitous",
+          "action": "for any vehicle state, approve a disruptive change exactly when the vehicle is parked, the ignition is off and the battery is above 50 %, and otherwise answer with the first failing condition in the order `parked`, `ignition`, `battery`",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/vehicle-state/tests/state.rs, a table over (parked, ignition, battery) {(true, off, 51), (true, off, 50), (false, off, 80), (true, on, 80), (false, on, 10)}: assert approve() is yes, no('battery'), no('parked'), no('ignition'), no('parked')"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "state_driven",
+          "condition": "the vehicle-state service does not approve a change that awaits approval",
+          "system": "QM agent",
+          "action": "keep the change waiting with reason `vehicle-state:<condition>`",
+          "contract": "the inventory shows the change `AwaitingApproval` with reason `vehicle-state:parked`, `vehicle-state:ignition` or `vehicle-state:battery`",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/gate.rs: with mode safe, an operator approval and a vehicle-state stub answering no('ignition'), stage a disruptive change; assert the change is 'AwaitingApproval' with reason 'vehicle-state:ignition' and nothing was activated"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "unwanted",
+          "condition": "the vehicle-state service does not answer within 5 s",
+          "system": "QM agent",
+          "action": "keep the change waiting with reason `vehicle-state-unavailable` and never treat it as approved",
+          "contract": "the inventory shows the change `AwaitingApproval` with reason `vehicle-state-unavailable`; the change is not activated",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/gate.rs: with mode safe, an operator approval and a vehicle-state stub that never answers, stage a disruptive change; assert within 6 s the change is 'AwaitingApproval' with reason 'vehicle-state-unavailable'; advance a fake clock 3600 s and assert nothing was activated"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Activating on both approvals",
+      "rationale": "Either approval alone must never be enough to interrupt the vehicle.",
+      "system": "QM agent",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "the operator's approval and the vehicle-state service's approval both hold for a change that awaits approval, whichever came first",
+          "action": "activate the change within 10 s",
+          "contract": "the change is activated within 10 s of the second approval; with only one of them it is not activated",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/gate.rs, a table over the orders {operator first then vehicle state, vehicle state first then operator}: hold a staged app change with mode safe; deliver the first approval and assert nothing is activated after 30 s of fake time; deliver the second; assert the `systemctl` shim recorded the restart within 10 s and the change left 'AwaitingApproval'"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "event_driven",
+          "condition": "the vehicle-state service publishes a new state",
+          "action": "ask the vehicle-state service again for every change that awaits approval",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-qm-agent/tests/gate.rs: hold an operator-approved change with the vehicle-state stub answering no('parked'); publish a state change and have the stub answer yes; assert the change is activated within 10 s without any nudge or reconcile"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "unwanted",
+          "condition": "the host agent receives an `activate` request marked as needing vehicle-state approval and the vehicle-state service does not approve when the host agent asks it",
+          "system": "host agent",
+          "action": "refuse the request and not reboot",
+          "contract": "the requester receives `vehicle-state:<condition>` or `vehicle-state-unavailable`; the host does not reboot",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in src/ota/ota-host-agent/tests/os_update.rs beside the activate tests: stage d2; with a vehicle-state stub answering no('parked') send `activate` for d2 marked as needing vehicle-state approval; assert the answer 'vehicle-state:parked' and no reboot; with the stub not answering assert 'vehicle-state-unavailable' and no reboot; with the stub answering yes assert one reboot"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "optional",
+          "condition": "a nudge carries the force flag",
+          "action": "activate non-disruptive changes at once, keep disruptive changes waiting for both approvals, and have the update command print each waiting change as `AwaitingApproval`",
+          "contract": "`otactl vehicle update --now --force` lists every disruptive change as `AwaitingApproval`; no restart and no reboot happens because of the flag",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "new test in src/ota/ota-e2e/tests/safe_mode.rs: with a vehicle in safe mode whose desired state holds a `reload` config change and an OS image, run `otactl vehicle update <vin> --now --force`; assert exit code 0; assert the config change reaches 'Updated'; assert stdout lists the OS change as 'AwaitingApproval'; assert the harness saw no reboot"
+          }
+        },
+        {
+          "id": "REQ-4.5",
+          "pattern": "optional",
+          "condition": "the vehicle runs the image built from `manifests/bootc-qm.tmpl.yml` in safe mode",
+          "system": "vehicle",
+          "action": "hold a number-station config change with activation mode `restart` until the operator has approved it and `vehicle-state set parked=true ignition=off battery=80` was run on the host, and then apply it",
+          "contract": "the change stays `AwaitingApproval` with either approval missing and is `Updated` within 60 s of the second",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a QEMU exporter lease",
+              "the fleet service is reachable from the instance"
+            ],
+            "pseudocode": "new Jumpstarter test in tests/ota_safe_mode_test.py, following tests/boot_test.py: boot and enroll; `otactl vehicle set-mode <vin> safe`; assign a release with a new number-station config; assert within 120 s the change is 'AwaitingApproval' with reason 'vehicle-state:parked'; `otactl approval approve`; assert it still waits after 30 s; run `vehicle-state set parked=true ignition=off battery=80` on the console; assert within 60 s the change is 'Updated'"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "In safe mode an OS update waits for the operator and for the vehicle",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "sets the fleet to safe mode and assigns a release with a new OS image"
+        },
+        {
+          "actor": "fleet service",
+          "action": "sends the desired state with the mode"
+        },
+        {
+          "actor": "QM agent",
+          "action": "has the host agent stage the image and holds the change in AwaitingApproval"
+        },
+        {
+          "actor": "vehicle-state service",
+          "action": "answers that the vehicle is not parked"
+        },
+        {
+          "actor": "operator",
+          "action": "approves the change with `otactl approval approve`"
+        },
+        {
+          "actor": "vehicle-state service",
+          "action": "publishes parked, ignition off, battery 80 after `vehicle-state set`"
+        },
+        {
+          "actor": "QM agent",
+          "action": "asks the host agent to activate"
+        },
+        {
+          "actor": "host agent",
+          "action": "asks the vehicle-state service itself, reboots and reports Updated"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "vehicle-state service",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "the vehicle-state service runs as a process beside the host agent with its default state",
+          "the harness plays reboots as in package 03"
+        ],
+        "end_state": [
+          "before the second approval the harness saw no reboot and the inventory shows `AwaitingApproval` with reason `vehicle-state:parked`",
+          "after `vehicle-state set parked=true ignition=off battery=80` the inventory shows the new image booted and the OS change `Updated`"
+        ],
+        "pseudocode": "new test in src/ota/ota-e2e/tests/safe_mode.rs: `otactl fleet set-mode f safe`; assign a release with OS digest d2; poll until the change is 'AwaitingApproval'; `otactl approval approve <vin> <change>`; wait 15 s and assert no reboot; run `vehicle-state set parked=true ignition=off battery=80`; poll for at most 120 s; assert os.booted.digest == d2"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "In safe mode a config reload applies without approval",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "assigns a release that changes an app's config with activation mode reload"
+        },
+        {
+          "actor": "fleet service",
+          "action": "sends the vehicle a nudge"
+        },
+        {
+          "actor": "QM agent",
+          "action": "stages the revision, finds it not disruptive and activates it at once"
+        },
+        {
+          "actor": "QM agent",
+          "action": "reports the change Updated"
+        },
+        {
+          "actor": "operator",
+          "action": "sees the change Updated and no pending approval"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "fleet service",
+          "Zenoh router",
+          "QM agent",
+          "host agent",
+          "vehicle-state service",
+          "otactl"
+        ],
+        "setup": [
+          "the fleet service, a Zenoh router, the QM agent and the host agent run as separate processes on the test machine, connected over real Zenoh sessions",
+          "`bootc`, `podman` and `systemctl` are test shims on PATH that record their calls and answer from files",
+          "a vehicle in safe mode with the vehicle-state service at its default state (not parked)"
+        ],
+        "end_state": [
+          "the inventory shows the config change `Updated` and no pending approval",
+          "the `systemctl` shim recorded one reload and no restart"
+        ],
+        "pseudocode": "in src/ota/ota-e2e/tests/safe_mode.rs: with fleet f in safe mode assign a release whose app config has mode `reload`; poll for at most 60 s; assert the change is 'Updated' and `otactl approval list --json` is empty"
+      }
+    }
+  ]
+}
