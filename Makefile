@@ -6,8 +6,8 @@ ORG ?= rhadp-examples
 CONTAINER_TOOL ?= podman
 
 # Image name and tag
-NUMBER_STATION_IMAGE := $(REGISTRY)/$(ORG)/number-station
-CONTAINERS := $(NUMBER_STATION_IMAGE)
+NUMBER_STATION_APP_IMAGE := $(REGISTRY)/$(ORG)/number-station-app
+CONTAINERS := $(NUMBER_STATION_APP_IMAGE)
 
 TAG ?= latest
 
@@ -45,11 +45,11 @@ number-station:
 # Build the number-station container image
 number-station-image:
 	$(CONTAINER_TOOL) build $(BUILD_ARGS) \
-		-t $(NUMBER_STATION_IMAGE):$(TAG) \
+		-t $(NUMBER_STATION_APP_IMAGE):$(TAG) \
 		-f src/number-station/Containerfile src/number-station
 
 # create an inventory file of all the containers and their revisions
 inventory:
-	for container in $(CONTAINERS); do \
-		skopeo inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' docker://$$container:latest >> inventory.txt; \
-	done
+	echo "NUMBER_STATION_APP_REVISION=`skopeo inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' docker://$(NUMBER_STATION_APP_IMAGE):latest`" > inventory.txt
+	source inventory.txt
+	gomplate -f manifests/bootc-qm.aib.yml

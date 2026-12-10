@@ -130,7 +130,7 @@ spec:
           - clone-repo
         params:
           - name: cmd
-            value: "echo 'prepare build'"
+            value: "./scripts/prepare-build.sh"
         workspaces:
           - name: source
             workspace: shared-workspace
@@ -164,7 +164,7 @@ spec:
           # Reuse the cached builder: pushing a refreshed builder through the
           # cluster registry route fails with connection resets.
           - name: extra-args
-            value: "--define NUMBER_STATION_REVISION=cd3bfc2b70163cf0facb61ab4735496b88330af8" # --builder-cache-policy reuse
+            value: "" # --builder-cache-policy reuse
         workspaces:
           - name: source
             workspace: shared-workspace
