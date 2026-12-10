@@ -20,8 +20,11 @@ metadata:
     pipelinesascode.tekton.dev/on-event: "[push,pull_request]"
     pipelinesascode.tekton.dev/on-target-branch: "[main]"
     
-    pipelinesascode.tekton.dev/on-path-change: "[manifests/bootc-noqm.aib.yml]"
+    pipelinesascode.tekton.dev/on-path-change: "[manifests/bootc-noqm.aib.yml,.tekton/pr-build-noqm.yaml]"
     pipelinesascode.tekton.dev/cancel-in-progress: "true"
+
+    # How many runs we want to keep in the pipeline history
+    pipelinesascode.tekton.dev/max-keep-runs: "3"
 spec:
   params:
     # git repository (PAC template vars)
