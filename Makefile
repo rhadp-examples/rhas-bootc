@@ -6,8 +6,8 @@ ORG ?= rhadp-examples
 CONTAINER_TOOL ?= podman
 
 # Image name and tag
-QM_CONTAINER_IMAGE := $(REGISTRY)/$(ORG)/rhas-bootc-qm
 NUMBER_STATION_IMAGE := $(REGISTRY)/$(ORG)/number-station
+CONTAINERS := $(NUMBER_STATION_IMAGE)
 
 TAG ?= latest
 
@@ -47,3 +47,9 @@ number-station-image:
 	$(CONTAINER_TOOL) build $(BUILD_ARGS) \
 		-t $(NUMBER_STATION_IMAGE):$(TAG) \
 		-f src/number-station/Containerfile src/number-station
+
+# create an inventory file of all the containers and their revisions
+inventory:
+	for container in $(CONTAINERS); do \
+		skopeo inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' docker://$$container:latest >> inventory.txt; \
+	done
