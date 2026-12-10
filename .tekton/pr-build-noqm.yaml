@@ -123,11 +123,23 @@ spec:
           - name: source
             workspace: shared-workspace
 
+      - name: prepare-build
+        taskRef:
+          name: bash
+        runAfter:
+          - clone-repo
+        params:
+          - name: cmd
+            value: "echo 'prepare build'"
+        workspaces:
+          - name: source
+            workspace: shared-workspace
+
       - name: build-os
         taskRef:
           name: aib-build
         runAfter:
-          - clone-repo
+          - prepare-build
         params:
           - name: client-name
             value: $(tasks.setup-jmp.results.jmp-client-name)

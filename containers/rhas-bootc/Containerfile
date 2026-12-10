@@ -26,18 +26,6 @@ RUN uv venv --clear /venv && \
         "git+${QEMU_EXPORTER_REPO}@${QEMU_EXPORTER_VERSION}#subdirectory=packages/rhas-driver-qemu" \
         "git+${QEMU_EXPORTER_REPO}@${QEMU_EXPORTER_VERSION}#subdirectory=packages/rhas-driver-opendal" \
         "git+${QEMU_EXPORTER_REPO}@${QEMU_EXPORTER_VERSION}#subdirectory=packages/rhas-driver-power"
-
-# install syft. see https://github.com/anchore/syft#installation
-RUN curl -sSfL https://get.anchore.io/syft | sh -s -- -b /usr/local/bin
-
-# install grype. see https://github.com/anchore/grype#installation
-RUN curl -sSfL https://get.anchore.io/grype | sh -s -- -b /usr/local/bin
-
-# install cosign. see https://github.com/sigstore/cosign#installation
-RUN if [ "$ARCH" = "arm64" ]; then cosign_arch=arm64; else cosign_arch=amd64; fi; \
-    curl -fsSL "https://github.com/sigstore/cosign/releases/latest/download/cosign-linux-${cosign_arch}" \
-      -o /usr/local/bin/cosign && \
-    chmod +x /usr/local/bin/cosign
     
 # A last pass to make sure that an arbitrary user can write in $HOME
 RUN chgrp -R 0 /home && chmod -R g=u /home

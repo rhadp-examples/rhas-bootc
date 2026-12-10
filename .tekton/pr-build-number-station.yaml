@@ -82,7 +82,7 @@ spec:
           - name: DOCKERFILE
             value: "$(params.container-dockerfile)"
           - name: BUILD_EXTRA_ARGS
-            value: "--platform=linux/arm64"
+            value: "--platform=linux/arm64 --label org.opencontainers.image.revision=$(params.revision)"
         runAfter:
           - clone-repo
         # OpenShift Pipelines' buildah runs unprivileged (SETFCAP only, allowed
