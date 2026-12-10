@@ -130,7 +130,7 @@ spec:
           - clone-repo
         params:
           - name: cmd
-            value: "echo 'prepare build'"
+            value: "./scripts/prepare-build.sh"
         workspaces:
           - name: source
             workspace: shared-workspace

@@ -69,7 +69,7 @@ spec:
 
   steps:
     - name: build
-      image: ghcr.io/rhadp/builder:latest
+      image: ghcr.io/rhadp/pipeline:latest
       script: |
         #!/usr/bin/env bash
         set +eux
